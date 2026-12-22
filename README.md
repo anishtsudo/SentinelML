@@ -16,7 +16,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 | Phase | Component | State |
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
-| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — dataset research and methodology drafted ([research/](research/)); no data downloaded yet |
+| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stage-1 profiler implemented (stdlib-only, 28 tests); dataset not yet downloaded |
 | 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | not started |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | not started |
 | 5 | Benchmarking framework | not started |
@@ -26,6 +26,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 
 ```
 src/sentinelml/      Python package (data, models, benchmarks — added per phase)
+src/sentinelml/data/ Data pipeline; stage 1 = profile.py (stdlib-only profiler)
 tests/python/        pytest suites
 cpp/include/sentinel Public C++ headers for the inference engine
 cpp/src/             C++ implementation
@@ -47,6 +48,25 @@ xcode-select --install                 # if Command Line Tools are missing
 brew install cmake ninja libomp        # libomp: OpenMP runtime used by XGBoost
 scripts/setup_env.sh /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13
 scripts/verify_env.sh
+```
+
+> **Environment note (Dec 2026):** the python.org 3.13 the `.venv` was built on was
+> removed from the reference machine to free disk space, which broke that venv. The
+> full scientific stack is not currently installed. Rebuilding it (3.13 +
+> numpy/pandas/pyarrow/scikit-learn/xgboost) is deferred until modelling starts, to
+> avoid the download/disk cost. See [docs/decisions.md](docs/decisions.md) D8.
+
+## Data profiling (stage 1)
+
+The profiler is **standard-library only** — no third-party packages, no dataset — so
+it runs on any CPython ≥ 3.11 with nothing installed:
+
+```bash
+# tests use tiny synthetic fixtures; no real data needed
+PYTHONPATH=src python -m pytest tests/python/test_profile.py
+
+# run it over CSVs once a dataset is present (writes results/profile_<version>.json)
+PYTHONPATH=src python -m sentinelml.data.profile data/raw/<version> --version <version>
 ```
 
 ## C++ builds

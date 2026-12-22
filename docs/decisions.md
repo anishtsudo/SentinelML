@@ -46,3 +46,24 @@ GoogleTest is declared `SYSTEM` so our strict warning flags don't fire on its he
 and clang 21's new `-Wcharacter-conversion` is silenced on the `gtest` target alone
 (it fires inside GoogleTest 1.15.2's own sources). Result: release builds are clean
 under `-DSENTINEL_WARNINGS_AS_ERRORS=ON`.
+
+## D8 — Stage-1 profiler is standard-library only; no dataset download
+Two constraints drove this. (1) The python.org 3.13 framework that the `.venv` was
+built on was later removed from the machine to free disk space, which broke the venv;
+only conda 3.14 (with `pytest` and `psutil`) remains, and the full scientific stack is
+not installed. (2) Disk and the 328 MB CNS2022 archive are both things we're keeping
+off the machine for now.
+
+So the profiler (`sentinelml.data.profile`) uses **only** the standard library
+(`csv`, `hashlib`, `json`, `resource`) — no pyarrow/numpy/pandas — and runs on any
+CPython ≥ 3.11 with nothing installed. This is a deliberate deviation from
+methodology §3.2, which proposed `pyarrow.csv`; Arrow is deferred to the ingest stage,
+where typed columnar output actually needs it. The profiler still streams row by row
+(bounded memory, peak RSS reported) and reads files as latin-1 so label bytes
+round-trip exactly (e.g. the 0x96 dash in "Web Attack 0x96 Brute Force").
+
+Consequence: the profiler is tested against small synthetic fixtures only; it has not
+yet been run on the real dataset, so the `[VERIFY]` items in `dataset_analysis.md`
+remain open until the data is available. Rebuilding the full Python environment (a
+3.13 interpreter plus numpy/pandas/pyarrow/scikit-learn/xgboost) is deferred to avoid
+the download and disk cost until modelling actually starts.
