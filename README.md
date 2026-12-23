@@ -16,7 +16,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 | Phase | Component | State |
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
-| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stage-1 profiler, label mapping and temporal-split logic implemented (stdlib-only, 61 tests); dataset not yet downloaded |
+| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stage-1 profiler, label mapping, temporal-split and duplicate-policy logic implemented (stdlib-only, 78 tests); dataset not yet downloaded |
 | 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | not started |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | not started |
 | 5 | Benchmarking framework | not started |
@@ -26,7 +26,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 
 ```
 src/sentinelml/      Python package (data, models, benchmarks — added per phase)
-src/sentinelml/data/ Data pipeline (stdlib-only): profile.py, labels.py, split.py
+src/sentinelml/data/ Data pipeline (stdlib-only): profile.py, labels.py, split.py, dedup.py
 tests/python/        pytest suites
 cpp/include/sentinel Public C++ headers for the inference engine
 cpp/src/             C++ implementation
@@ -64,7 +64,8 @@ it runs on any CPython ≥ 3.11 with nothing installed:
 ```bash
 # tests use tiny synthetic fixtures; no real data needed
 PYTHONPATH=src python -m pytest \
-  tests/python/test_profile.py tests/python/test_labels.py tests/python/test_split.py
+  tests/python/test_profile.py tests/python/test_labels.py \
+  tests/python/test_split.py tests/python/test_dedup.py
 
 # run it over CSVs once a dataset is present (writes results/profile_<version>.json)
 PYTHONPATH=src python -m sentinelml.data.profile data/raw/<version> --version <version>
