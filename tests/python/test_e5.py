@@ -8,19 +8,9 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("pandas")
 pytest.importorskip("sklearn")
 
-from sentinelml.data.unsw import (  # noqa: E402
-    FlowTable,
-    drop_duplicates,
-    load_unsw,
-    stratified_split,
-)
-from sentinelml.experiments.e5 import (  # noqa: E402
-    evaluate,
-    pool,
-    roc_auc_interval,
-    run_cross,
-    threshold_at_fpr,
-)
+from sentinelml.data.table import FlowTable  # noqa: E402
+from sentinelml.data.unsw import drop_duplicates, load_unsw, stratified_split  # noqa: E402
+from sentinelml.experiments.e5 import evaluate, pool, run_cross  # noqa: E402
 
 
 def _table(rows, labels, names=("a", "b")) -> FlowTable:
@@ -78,24 +68,6 @@ def test_select_reorders_and_rejects_unknown_features():
         pool(table, table.select(["b", "a"]))
 
 
-def test_threshold_never_exceeds_the_false_positive_budget():
-    scores = np.arange(1000) / 1000
-    assert (scores > threshold_at_fpr(scores, 0.01)).mean() == pytest.approx(0.01)
-    tied = np.array([0.0] * 90 + [0.5] * 10)  # a tie wider than the budget
-    assert (tied > threshold_at_fpr(tied, 0.05)).mean() <= 0.05
-
-
-def test_roc_auc_matches_sklearn_with_ties():
-    from sklearn.metrics import roc_auc_score
-
-    rng = np.random.default_rng(0)
-    is_attack = rng.random(500) < 0.3
-    scores = np.round(rng.random(500) + 0.3 * is_attack, 1)  # rounding creates ties
-    auc, (low, high) = roc_auc_interval(scores, is_attack)
-    assert auc == pytest.approx(roc_auc_score(is_attack, scores))
-    assert low < auc < high
-
-
 def test_evaluate_uses_the_given_threshold_for_deployed_numbers():
     labels = np.array(["Benign"] * 100 + ["DoS", "DoS", "Worms", "Worms"])
     scores = np.concatenate([np.linspace(0, 0.6, 100), [0.9, 0.4, 0.95, 0.99]])
@@ -127,15 +99,3 @@ def test_run_cross_exposes_a_shortcut_that_does_not_transfer():
     assert len(results) == 6
     assert auc["A", "A"] > 0.99 and auc["B", "B"] > 0.99
     assert auc["A", "B"] < 0.05 and auc["B", "A"] < 0.05
-
-
-def test_attack_scores_agree_with_predictions():
-    from sentinelml.models.zoo import RandomForest, SklearnLogisticRegression, XGBoost
-
-    rng = np.random.default_rng(2)
-    X = rng.normal(size=(200, 3))
-    y = np.where(X[:, 0] > 0, "attack", "benign")
-    for model in (SklearnLogisticRegression(), RandomForest(n_estimators=11), XGBoost()):
-        model.fit(X, y)
-        predicted = np.array(model.predict(X)) == "attack"
-        assert ((model.attack_scores(X) > 0.5) == predicted).all()

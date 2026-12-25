@@ -20,8 +20,14 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from sentinelml.data.unsw import FlowTable
-from sentinelml.models.dataset import ATTACK, BENIGN, BENIGN_BINARY
+from sentinelml.data.table import FlowTable
+from sentinelml.models.dataset import BENIGN
+from sentinelml.models.scoring import (
+    ScoringModel,
+    binary_labels,
+    roc_auc_interval,
+    threshold_at_fpr,
+)
 
 TARGET_FPR = 0.01
 
@@ -48,39 +54,6 @@ class CrossResult:
         return asdict(self)
 
 
-def binary_labels(y: np.ndarray) -> np.ndarray:
-    return np.where(y == BENIGN, BENIGN_BINARY, ATTACK)
-
-
-def threshold_at_fpr(benign_scores: np.ndarray, fpr: float = TARGET_FPR) -> float:
-    """Lowest threshold t such that at most ``fpr`` of benign scores are > t."""
-    ordered = np.sort(benign_scores)[::-1]
-    return float(ordered[min(int(fpr * len(ordered)), len(ordered) - 1)])
-
-
-def roc_auc_interval(
-    scores: np.ndarray, is_attack: np.ndarray, *, n_boot: int = 200, seed: int = 0
-) -> tuple[float, tuple[float, float]]:
-    """ROC-AUC (ties count half) with a 95 % Poisson-bootstrap interval over rows.
-
-    The interval covers sampling of flows only. It says nothing about how results
-    would vary across other networks, which is the larger uncertainty here.
-    """
-    _, group = np.unique(scores, return_inverse=True)
-    n_groups = int(group.max()) + 1
-
-    def auc(weights: np.ndarray) -> float:
-        pos = np.bincount(group, weights=weights * is_attack, minlength=n_groups)
-        neg = np.bincount(group, weights=weights * ~is_attack, minlength=n_groups)
-        below = np.cumsum(neg) - neg
-        return float((pos * (below + 0.5 * neg)).sum() / (pos.sum() * neg.sum()))
-
-    rng = np.random.default_rng(seed)
-    draws = [auc(rng.poisson(1.0, len(scores)).astype(float)) for _ in range(n_boot)]
-    low, high = np.percentile(draws, [2.5, 97.5])
-    return auc(np.ones(len(scores))), (float(low), float(high))
-
-
 def evaluate(
     scores: np.ndarray,
     labels: np.ndarray,
@@ -96,7 +69,7 @@ def evaluate(
 
     is_attack = labels != BENIGN
     auc, interval = roc_auc_interval(scores, is_attack, n_boot=n_boot)
-    best_threshold = threshold_at_fpr(scores[~is_attack])
+    best_threshold = threshold_at_fpr(scores[~is_attack], TARGET_FPR)
     flagged = scores > threshold
     return CrossResult(
         model=model,
@@ -125,15 +98,14 @@ def pool(a: FlowTable, b: FlowTable) -> FlowTable:
 
 def run_cross(
     networks: Mapping[str, Mapping[str, FlowTable]],
-    models: Mapping[str, Callable[[], object]],
+    models: Mapping[str, Callable[[], ScoringModel]],
     *,
     n_boot: int = 200,
     log: Callable[[str], None] = lambda _: None,
 ) -> list[CrossResult]:
     """Fit every model on each network and on both pooled; test on each network.
 
-    ``networks`` maps a name to its ``train``/``val``/``test`` tables. Models need
-    ``fit(X, y)`` and ``attack_scores(X)`` (higher means more likely an attack).
+    ``networks`` maps a name to its ``train``/``val``/``test`` tables.
     """
     (name_a, a), (name_b, b) = networks.items()
     sources = {name_a: a, name_b: b, "both": {s: pool(a[s], b[s]) for s in ("train", "val")}}
@@ -143,7 +115,7 @@ def run_cross(
             model = build()
             model.fit(splits["train"].X, binary_labels(splits["train"].y))
             val = splits["val"]
-            threshold = threshold_at_fpr(model.attack_scores(val.X[val.y == BENIGN]))
+            threshold = threshold_at_fpr(model.attack_scores(val.X[val.y == BENIGN]), TARGET_FPR)
             for target, target_splits in networks.items():
                 test = target_splits["test"]
                 results.append(

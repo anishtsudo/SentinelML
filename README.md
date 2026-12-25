@@ -26,7 +26,8 @@ Apple clang 21, Python 3.12. Run `python -m sentinelml.env` for the full report.
 
 ```
 src/sentinelml/      Python package (data, models, benchmarks — added per phase)
-src/sentinelml/data/ Data pipeline (stdlib-only): profile.py, labels.py, split.py, dedup.py, ingest.py
+src/sentinelml/data/ Data pipeline (stdlib-only): profile.py, labels.py, split.py, dedup.py, ingest.py;
+                     table.py and unsw.py load full-scale data and need numpy
 tests/python/        pytest suites
 cpp/include/sentinel Public C++ headers for the inference engine
 cpp/src/             C++ implementation

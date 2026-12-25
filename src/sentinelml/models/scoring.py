@@ -1,0 +1,67 @@
+"""Metrics on continuous attack scores (requires numpy).
+
+Complements :mod:`sentinelml.models.metrics`, which works on hard predictions.
+Everywhere here a higher score means "more likely an attack", and a flow is flagged
+when its score is strictly above the threshold.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+import numpy as np
+
+from sentinelml.models.dataset import ATTACK, BENIGN, BENIGN_BINARY
+
+
+class ScoringModel(Protocol):
+    """What the score-based experiments (E3, E5) need from a detector."""
+
+    default_threshold: float  # score above which the model's own predictions say attack
+    uses_attack_labels: bool  # False for anomaly detectors, which fit on benign only
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> object: ...
+
+    def attack_scores(self, X: np.ndarray) -> np.ndarray: ...
+
+
+def binary_labels(y: np.ndarray) -> np.ndarray:
+    """Collapse canonical labels to ``benign`` / ``attack``."""
+    return np.where(y == BENIGN, BENIGN_BINARY, ATTACK)
+
+
+def threshold_at_fpr(benign_scores: np.ndarray, fpr: float) -> float:
+    """Lowest threshold t such that at most ``fpr`` of benign scores are > t."""
+    ordered = np.sort(benign_scores)[::-1]
+    return float(ordered[min(int(fpr * len(ordered)), len(ordered) - 1)])
+
+
+def roc_auc(attack_scores: np.ndarray, benign_scores: np.ndarray) -> float:
+    """Chance that a random attack outscores a random benign flow (ties count half)."""
+    ordered = np.sort(benign_scores)
+    below = np.searchsorted(ordered, attack_scores, "left")
+    up_to = np.searchsorted(ordered, attack_scores, "right")
+    return float((below + up_to).mean() / (2 * len(ordered)))
+
+
+def roc_auc_interval(
+    scores: np.ndarray, is_attack: np.ndarray, *, n_boot: int = 200, seed: int = 0
+) -> tuple[float, tuple[float, float]]:
+    """ROC-AUC with a 95 % Poisson-bootstrap interval over rows.
+
+    The interval covers sampling of flows only. It says nothing about how results
+    would vary across other networks or attack campaigns.
+    """
+    _, group = np.unique(scores, return_inverse=True)
+    n_groups = int(group.max()) + 1
+
+    def auc(weights: np.ndarray) -> float:
+        pos = np.bincount(group, weights=weights * is_attack, minlength=n_groups)
+        neg = np.bincount(group, weights=weights * ~is_attack, minlength=n_groups)
+        below = np.cumsum(neg) - neg
+        return float((pos * (below + 0.5 * neg)).sum() / (pos.sum() * neg.sum()))
+
+    rng = np.random.default_rng(seed)
+    draws = [auc(rng.poisson(1.0, len(scores)).astype(float)) for _ in range(n_boot)]
+    low, high = np.percentile(draws, [2.5, 97.5])
+    return auc(np.ones(len(scores))), (float(low), float(high))

@@ -485,7 +485,7 @@ directly (`scripts/run_e5_cross.py`).
 |---|--:|--:|--:|--:|
 | xgboost | 1.0000 | 0.9944 | **0.697** | **0.388** |
 | random_forest | 1.0000 | 0.9937 | **0.475** | **0.279** |
-| sklearn_logreg | 0.9977 | 0.9876 | **0.427** | **0.222** |
+| sklearn_logreg | 0.9976 | 0.9876 | **0.426** | **0.209** |
 
 ROC-AUC; 0.5 is random guessing. With the alert threshold set for 1 % false positives on the
 training network, XGBoost trained on CICIDS2017 flags 71 % of UNSW attacks but also **38 % of
@@ -512,14 +512,15 @@ takes 447,915 rows to 305,105.
   In UNSW the first is almost never set and the second is always zero.
 
 **What changes the result (XGBoost ROC-AUC).** The variants were tried after seeing the
-main result, so read them as diagnosis, not as a proposed fix.
+main result, so read them as diagnosis, not as a proposed fix. The rank-normalised pair
+depends on a random reference sample and moves by a few hundredths between runs.
 
 | variant | CIC → UNSW | UNSW → CIC |
 |---|--:|--:|
 | as above | 0.697 | 0.388 |
 | without RST Flag Count | 0.680 | 0.337 |
 | without 5 host-fingerprint features (window sizes, header lengths) | 0.821 | 0.548 |
-| each feature rank-normalised within its own network | 0.837 | 0.443 |
+| each feature rank-normalised within its own network | 0.85 | 0.40 |
 
 Dropping the fingerprint features costs almost nothing at home (0.9997), but none of these is
 usable: recall at 1 % false positives on UNSW stays below 10 %. **Training on both networks**
@@ -542,3 +543,12 @@ networks, not that it would handle a third. One shared threshold also gives unev
   CIC → CIC slightly. Neither affects the transfer results.
 - UNSW "benign" means "matched no ground-truth record", so it may hide some unlabelled attacks.
 - This is one pair of networks, both synthetic testbeds.
+
+**Correction (same day).** Logistic regression, UNSW → CIC was first published as 0.222. Its
+probabilities round to exactly 1.0 for confident flows (30 % of CICIDS2017 attacks), which ties
+flows that should be ranked. Scores are now log-odds and the value is 0.209. Its other results
+moved by 0.0004 at most, and XGBoost and random forest were unaffected.
+
+Reproduce with `scripts/run_e5_cross.py` (table; `--drop` for the ablations, `--seed` for the
+split seeds) and `scripts/diagnose_e5.py` (everything under "Why it fails", the
+rank-normalised row and the SYN-less flows).

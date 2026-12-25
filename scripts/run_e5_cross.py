@@ -17,20 +17,10 @@ from pathlib import Path
 
 import numpy as np
 
-from sentinelml.data.unsw import FlowTable, _row_keys, drop_duplicates, load_unsw, stratified_split
+from sentinelml.data.table import load_tables, row_keys
+from sentinelml.data.unsw import drop_duplicates, load_unsw, stratified_split
 from sentinelml.experiments.e5 import format_results, run_cross
-from sentinelml.models.dataset import load_manifest
-
-
-def load_cic(out_dir: Path) -> dict[str, FlowTable]:
-    """The materialised CICIDS2017 splits as numpy tables (memory-mapped)."""
-    names = list(load_manifest(out_dir)["feature_names"])
-    tables = {}
-    for split in ("train", "val", "test"):
-        X = np.memmap(out_dir / f"{split}.f32", dtype="<f4", mode="r").reshape(-1, len(names))
-        y = np.array((out_dir / f"{split}.labels").read_text(encoding="utf-8").splitlines())
-        tables[split] = FlowTable(names, X, y)
-    return tables
+from sentinelml.models.zoo import detection_panel
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,13 +33,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", dest="json_out", type=Path)
     args = parser.parse_args(argv)
 
-    from sentinelml.models.zoo import RandomForest, SklearnLogisticRegression, XGBoost
-
-    builders = {
-        "xgboost": lambda: XGBoost(n_estimators=200, max_depth=6),
-        "random_forest": lambda: RandomForest(n_estimators=100),
-        "sklearn_logreg": SklearnLogisticRegression,
-    }
     start = time.perf_counter()
 
     def log(message: str) -> None:
@@ -59,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     clean = drop_duplicates(raw)
     log(f"UNSW: {len(raw.y):,} rows, {len(clean.y):,} after removing duplicates and conflicts")
     unsw = stratified_split(clean, seed=args.seed)
-    cic = load_cic(args.cic_dir)
+    cic = load_tables(args.cic_dir)
 
     dropped = {name.strip() for name in args.drop.split(",") if name.strip()}
     unknown = dropped - set(raw.feature_names)
@@ -73,10 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     for name, splits in networks.items():
         sizes = ", ".join(f"{s} {len(t.y):,}" for s, t in splits.items())
         # CIC was de-duplicated on all 83 features; on fewer, copies can reappear.
-        seen = np.isin(_row_keys(splits["test"].X), _row_keys(splits["train"].X)).mean()
+        seen = np.isin(row_keys(splits["test"].X), row_keys(splits["train"].X)).mean()
         log(f"{name}: {len(shared)} features; {sizes}; test rows also in train: {seen:.2%}")
 
-    wanted = {name: builders[name] for name in args.models.split(",")}
+    panel = detection_panel()
+    wanted = {name: panel[name] for name in args.models.split(",")}
     results = run_cross(networks, wanted, log=log)
     print(format_results(results))
     if args.json_out:

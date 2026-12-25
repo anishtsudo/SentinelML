@@ -17,10 +17,11 @@ scores are unaffected, because no UNSW row is then used for training.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+from sentinelml.data.table import FlowTable, row_keys
 
 # Class ids as listed in the release's Readme.txt.
 UNSW_CLASSES: tuple[str, ...] = (
@@ -37,33 +38,9 @@ UNSW_CLASSES: tuple[str, ...] = (
 )
 
 
-@dataclass(frozen=True)
-class FlowTable:
-    """A float32 feature matrix with aligned string labels."""
-
-    feature_names: list[str]
-    X: np.ndarray
-    y: np.ndarray
-
-    def select(self, names: list[str]) -> FlowTable:
-        """The same rows with only ``names``, in that order. Unknown names raise."""
-        index = {name: i for i, name in enumerate(self.feature_names)}
-        missing = [name for name in names if name not in index]
-        if missing:
-            raise KeyError(f"features not in table: {missing}")
-        return FlowTable(list(names), self.X[:, [index[n] for n in names]], self.y)
-
-
-def _row_keys(X: np.ndarray) -> np.ndarray:
-    """One opaque, comparable key per row: the raw bytes of its float32 values."""
-    # Adding 0.0 turns -0.0 into 0.0, so equal values always have equal bytes.
-    contiguous = np.ascontiguousarray(X, dtype=np.float32) + np.float32(0.0)
-    return contiguous.view(np.dtype((np.void, contiguous.shape[1] * 4))).ravel()
-
-
 def drop_duplicates(table: FlowTable) -> FlowTable:
     """Keep the first copy of each vector; drop vectors with conflicting labels."""
-    _, first, group = np.unique(_row_keys(table.X), return_index=True, return_inverse=True)
+    _, first, group = np.unique(row_keys(table.X), return_index=True, return_inverse=True)
     group = group.ravel()
     conflicting = np.zeros(len(first), dtype=bool)
     conflicting[group[table.y != table.y[first][group]]] = True

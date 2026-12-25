@@ -19,9 +19,11 @@ standard way an anomaly detector is used for intrusion detection.
 
 from __future__ import annotations
 
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 
 import numpy as np
+
+from sentinelml.models.scoring import ScoringModel
 
 FeatureRow = Sequence[float]
 
@@ -41,12 +43,11 @@ def _as_matrix(X: Sequence[FeatureRow]) -> np.ndarray:
     return arr
 
 
-def _attack_column(model, X: Sequence[FeatureRow], attack_label: str) -> np.ndarray:
-    """P(attack) per row from a fitted scikit-learn classifier or pipeline."""
-    if model is None:
-        raise RuntimeError("model is not fitted")
-    column = [str(c) for c in model.classes_].index(attack_label)
-    return model.predict_proba(_as_matrix(X))[:, column]
+def _towards_attack(log_odds: np.ndarray, classes: Sequence[str], attack_label: str) -> np.ndarray:
+    """Flip binary log-odds, which favour ``classes[1]``, to favour ``attack_label``."""
+    if len(classes) != 2:
+        raise ValueError(f"attack scores need a binary model, got classes {list(classes)}")
+    return log_odds if list(classes).index(attack_label) == 1 else -log_odds
 
 
 class SklearnLogisticRegression:
@@ -55,6 +56,9 @@ class SklearnLogisticRegression:
     The scikit-learn counterpart of :class:`sentinelml.models.linear.LogisticRegression`,
     for a like-for-like comparison of our from-scratch model against a tuned solver.
     """
+
+    default_threshold = 0.0  # log-odds
+    uses_attack_labels = True
 
     def __init__(self, *, max_iter: int = 1000) -> None:
         self.max_iter = max_iter
@@ -82,12 +86,22 @@ class SklearnLogisticRegression:
         return [str(p) for p in self._model.predict(_as_matrix(X))]
 
     def attack_scores(self, X: Sequence[FeatureRow], attack_label: str = "attack") -> np.ndarray:
-        """P(attack) per row, for threshold-free metrics."""
-        return _attack_column(self._model, X, attack_label)
+        """Log-odds of attack per row.
+
+        Not probabilities: those round to exactly 1.0 for confident rows, which ties
+        flows that differ and corrupts rankings and low false-positive thresholds.
+        """
+        if self._model is None:
+            raise RuntimeError("model is not fitted")
+        classes = [str(c) for c in self._model.classes_]
+        return _towards_attack(self._model.decision_function(_as_matrix(X)), classes, attack_label)
 
 
 class RandomForest:
     """Random forest classifier (scikit-learn)."""
+
+    default_threshold = 0.5  # share of votes
+    uses_attack_labels = True
 
     def __init__(
         self, *, n_estimators: int = 100, max_depth: int | None = None, random_state: int = 0
@@ -120,12 +134,18 @@ class RandomForest:
         return [str(p) for p in self._model.predict(_as_matrix(X))]
 
     def attack_scores(self, X: Sequence[FeatureRow], attack_label: str = "attack") -> np.ndarray:
-        """P(attack) per row, for threshold-free metrics."""
-        return _attack_column(self._model, X, attack_label)
+        """Share of the forest voting attack, per row."""
+        if self._model is None:
+            raise RuntimeError("model is not fitted")
+        column = [str(c) for c in self._model.classes_].index(attack_label)
+        return self._model.predict_proba(_as_matrix(X))[:, column]
 
 
 class XGBoost:
     """Gradient-boosted trees (XGBoost). Labels are integer-encoded internally."""
+
+    default_threshold = 0.0  # log-odds
+    uses_attack_labels = True
 
     def __init__(
         self, *, n_estimators: int = 200, max_depth: int = 6, learning_rate: float = 0.3
@@ -160,9 +180,11 @@ class XGBoost:
         return [str(p) for p in self._encoder.inverse_transform(enc)]
 
     def attack_scores(self, X: Sequence[FeatureRow], attack_label: str = "attack") -> np.ndarray:
-        """P(attack) per row, for threshold-free metrics."""
-        column = self.classes_.index(attack_label)
-        return self._model.predict_proba(_as_matrix(X))[:, column]
+        """Log-odds of attack per row (see SklearnLogisticRegression.attack_scores)."""
+        if self._model is None:
+            raise RuntimeError("model is not fitted")
+        log_odds = self._model.predict(_as_matrix(X), output_margin=True)
+        return _towards_attack(log_odds, self.classes_, attack_label)
 
     @property
     def classes_(self) -> tuple[str, ...]:
@@ -185,6 +207,10 @@ class IsolationForest:
     inlier is called ``benign_label`` and an outlier the attack label. The attack
     label is taken from the (binary) training labels.
     """
+
+    default_threshold = 0.5  # scikit-learn's own cut-off on the anomaly score
+    # Attack rows are discarded before fitting, so every attack is unseen to it (E3).
+    uses_attack_labels = False
 
     def __init__(
         self, *, benign_label: str = "benign", n_estimators: int = 100, random_state: int = 0
@@ -226,3 +252,19 @@ class IsolationForest:
         # IsolationForest.predict: +1 inlier (benign), -1 outlier (attack).
         preds = self._model.predict(_as_matrix(X))
         return [self.benign_label if p == 1 else self._attack_label for p in preds]
+
+    def attack_scores(self, X: Sequence[FeatureRow]) -> np.ndarray:
+        """Anomaly score per row (higher is more anomalous)."""
+        if self._model is None:
+            raise RuntimeError("model is not fitted")
+        return -self._model.score_samples(_as_matrix(X))
+
+
+def detection_panel() -> dict[str, Callable[[], ScoringModel]]:
+    """Builders for the detectors E3 and E5 compare, with E1's settings."""
+    return {
+        "xgboost": lambda: XGBoost(n_estimators=200, max_depth=6),
+        "random_forest": lambda: RandomForest(n_estimators=100),
+        "sklearn_logreg": SklearnLogisticRegression,
+        "isolation_forest": IsolationForest,
+    }
