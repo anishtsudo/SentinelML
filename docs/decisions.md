@@ -124,7 +124,21 @@ Replaces D12. The split strategy is now chosen per episode by family
 Rationale: a temporal val/test split *within* a single scripted attack tests nothing
 real (there is no "later" of a one-shot event), whereas holding out whole connections
 tests generalisation to unseen connections of the same attack — the useful question.
-Validated on synthetic fixtures (123 stdlib tests). **Not yet re-run on the real
-dataset** (the 328 MB archive was deleted to save disk); the per-class table in
-`dataset_analysis.md` still reflects the old temporal-only split (D12) and will be
-regenerated on the next run with data present.
+Validated on synthetic fixtures, then **re-run on the real dataset (2026-12-25)**: the
+dense attack classes that had val = 0 under D12 now split cleanly, and the embargo-drop
+falls from 196,780 to 25,040 (Benign only). Regenerated numbers are in
+`dataset_analysis.md`. Driver: `scripts/materialize_cicids2017.py`.
+
+## D14 — First E1 detection result (stdlib logistic regression, real data)
+With the D13 materialised output (83 float32 features), the stdlib logistic regression
+(`sentinelml.models.linear`) run through the E1 harness (`sentinelml.experiments.e1`) on
+a 39,059-row train subsample scores **macro-F1 0.980, attack recall 0.972, attack
+precision 0.965** on the full 359,977-row test split; the most-frequent floor scores 0.77
+accuracy with **attack recall 0.0**. This is the project's first measured detection number
+and the floor every later model (scikit-learn, XGBoost) and the C++ engine must beat.
+
+Why a subsample: pure-Python full-batch gradient descent over the full 1.09 M×83 train
+matrix is impractically slow; `--max-train-rows` takes a deterministic stride sample. The
+full-set training is deferred to the scikit-learn models once the scientific stack is
+installed. Benchmark artifacts (`results/*.json`) are git-ignored by policy; the numbers
+live here and in `dataset_analysis.md`.

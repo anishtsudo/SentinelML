@@ -17,7 +17,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
 | 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest, materialize; 131 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed float32 materialization ready |
-| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — stdlib eval harness (`metrics`), fit/predict interface + baselines, materialised-output loader, from-scratch binary logistic regression, and the E1 benign-vs-attack experiment runner (`sentinelml.models` + `sentinelml.experiments`); scikit-learn/XGBoost models pending the scientific stack |
+| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — stdlib harness + baselines + from-scratch logistic regression + E1 runner (`sentinelml.models`, `sentinelml.experiments`); **first real E1 result** on CICIDS2017: stdlib LR macro-F1 0.980, attack recall 0.972 (majority floor: recall 0.0) — see [research/dataset_analysis.md](research/dataset_analysis.md); scikit-learn/XGBoost on the full set pending the scientific stack |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | not started |
 | 5 | Benchmarking framework | not started |
 | 6 | Streaming replay prototype | not started |
