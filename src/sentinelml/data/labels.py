@@ -14,9 +14,12 @@ Robustness to the dataset's real quirks:
 * **Case.** Lookup is case-insensitive (the canonical label set has no two
   entries differing only in case), which absorbs "slowloris"/"Slowloris" etc.
 
-``Attempted`` traffic is **not** handled here. In the CNS2022 improved release it
-lives in a dedicated column, and its mapping (decision D-B) is applied by the
-ingest stage; it is never its own class.
+``Attempted`` traffic (decision D-B): the improved CNS2022 release marks attacks
+that were tried but did not land with an ``" - Attempted"`` label suffix (and a
+non-negative ``Attempted Category`` column). Per D-B we **fold** these into their
+base attack class — ``"DoS Hulk - Attempted"`` maps exactly like ``"DoS Hulk"``
+— so an attempted attack is never its own class. :func:`is_attempted` reports the
+flag for anyone who wants to count or filter them separately.
 """
 
 from __future__ import annotations
@@ -61,6 +64,9 @@ LABEL_MAP: dict[str, tuple[str, str]] = {
     "Bot": ("Bot", "Bot"),
     "PortScan": ("PortScan", "PortScan"),
     "DDoS": ("DDoS", "DDoS"),
+    # Improved CNS2022 release additions / renames (verified against real data).
+    "Botnet": ("Bot", "Bot"),  # renamed from "Bot" in the improved release
+    "Infiltration - Portscan": ("Infiltration-PortScan", "Infiltration"),
 }
 
 # Case-insensitive index, built once.
@@ -71,26 +77,45 @@ class LabelError(ValueError):
     """Raised when a raw label is not in :data:`LABEL_MAP`."""
 
 
+# Marker the improved release appends to attempted attacks, after dash folding.
+_ATTEMPTED_MARKER = "- attempted"
+
+
 def normalize_label(raw: str) -> str:
     """Fold dash variants to ``-`` and collapse whitespace (case preserved)."""
     folded = raw.translate(_DASH_TABLE)
     return " ".join(folded.split())
 
 
+def _strip_attempted(normalized: str) -> tuple[str, bool]:
+    """Split a normalised label into ``(base, was_attempted)`` (D-B fold)."""
+    if normalized.lower().endswith(_ATTEMPTED_MARKER):
+        base = normalized[: -len(_ATTEMPTED_MARKER)].rstrip(" -")
+        return base, True
+    return normalized, False
+
+
+def is_attempted(raw: str) -> bool:
+    """True if ``raw`` is an ``" - Attempted"`` variant (improved release)."""
+    return _strip_attempted(normalize_label(raw))[1]
+
+
 def map_label(raw: str) -> tuple[str, str]:
     """Return ``(canonical_class, family)`` for a raw label.
 
+    ``" - Attempted"`` variants are folded to their base class (decision D-B).
     Raises :class:`LabelError` for anything not in the known label set, with the
-    raw string, its normalised form and its byte sequence, so an unexpected
-    label (e.g. a new one in the improved release) surfaces loudly.
+    raw string, its normalised and base forms and its byte sequence, so an
+    unexpected label (e.g. a new one in the improved release) surfaces loudly.
     """
     normalized = normalize_label(raw)
+    base, _attempted = _strip_attempted(normalized)
     try:
-        return _CI_MAP[normalized.lower()]
+        return _CI_MAP[base.lower()]
     except KeyError:
         hex_bytes = raw.encode("latin-1", errors="replace").hex()
         raise LabelError(
-            f"unmapped label {raw!r} (normalized {normalized!r}, bytes {hex_bytes})"
+            f"unmapped label {raw!r} (normalized {normalized!r}, base {base!r}, bytes {hex_bytes})"
         ) from None
 
 

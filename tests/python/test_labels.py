@@ -10,6 +10,7 @@ from sentinelml.data.labels import (
     LabelError,
     canonical_label,
     family_of,
+    is_attempted,
     map_label,
     map_label_counts,
     normalize_label,
@@ -70,6 +71,51 @@ def test_unmapped_label_raises_with_detail() -> None:
     msg = str(excinfo.value)
     assert "Mirai" in msg
     assert "bytes" in msg
+
+
+@pytest.mark.parametrize(
+    ("raw", "canonical", "family"),
+    [
+        # Improved CNS2022 release label strings (verified against real data).
+        ("Portscan", "PortScan", "PortScan"),  # lowercase 's'
+        ("Web Attack - SQL Injection", "WebAttack-SQLi", "WebAttack"),  # 'SQL' caps
+        ("Botnet", "Bot", "Bot"),  # renamed from "Bot"
+        ("Infiltration - Portscan", "Infiltration-PortScan", "Infiltration"),
+    ],
+)
+def test_improved_release_labels_map(raw: str, canonical: str, family: str) -> None:
+    assert map_label(raw) == (canonical, family)
+
+
+@pytest.mark.parametrize(
+    ("raw", "canonical", "family"),
+    [
+        ("DoS Hulk - Attempted", "DoS-Hulk", "DoS"),
+        ("Botnet - Attempted", "Bot", "Bot"),
+        ("Web Attack - Brute Force - Attempted", "WebAttack-BruteForce", "WebAttack"),
+        ("Web Attack - SQL Injection - Attempted", "WebAttack-SQLi", "WebAttack"),
+        ("Infiltration - Attempted", "Infiltration", "Infiltration"),
+        ("SSH-Patator - Attempted", "SSH-Patator", "BruteForce"),
+    ],
+)
+def test_attempted_folds_into_base_class(raw: str, canonical: str, family: str) -> None:
+    # D-B: attempted attacks map exactly like their base class.
+    assert map_label(raw) == (canonical, family)
+    assert is_attempted(raw) is True
+
+
+def test_non_attempted_labels_are_not_flagged() -> None:
+    assert is_attempted("DoS Hulk") is False
+    assert is_attempted("Infiltration - Portscan") is False  # 'Portscan', not 'Attempted'
+    assert is_attempted("BENIGN") is False
+
+
+def test_attempted_variant_of_unknown_base_still_raises() -> None:
+    with pytest.raises(LabelError) as excinfo:
+        map_label("Mirai - Attempted")
+    msg = str(excinfo.value)
+    assert "Mirai" in msg
+    assert "base" in msg
 
 
 def test_map_label_counts_aggregates() -> None:
