@@ -16,7 +16,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 | Phase | Component | State |
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
-| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stage-1 profiler plus label-mapping, temporal-split, duplicate-policy and streaming-ingest logic implemented (stdlib-only, 100 tests); dataset not yet downloaded |
+| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest; 113 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); typed/materialized output still to come |
 | 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | not started |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | not started |
 | 5 | Benchmarking framework | not started |

@@ -62,8 +62,46 @@ where typed columnar output actually needs it. The profiler still streams row by
 (bounded memory, peak RSS reported) and reads files as latin-1 so label bytes
 round-trip exactly (e.g. the 0x96 dash in "Web Attack 0x96 Brute Force").
 
-Consequence: the profiler is tested against small synthetic fixtures only; it has not
-yet been run on the real dataset, so the `[VERIFY]` items in `dataset_analysis.md`
-remain open until the data is available. Rebuilding the full Python environment (a
-3.13 interpreter plus numpy/pandas/pyarrow/scikit-learn/xgboost) is deferred to avoid
-the download and disk cost until modelling actually starts.
+Consequence: the profiler is tested against small synthetic fixtures only. **Update
+2026-12-25:** the CNS2022 improved archive was downloaded after all (328 MB, streamed
+in place, not extracted — see D9) and the stdlib ingest pipeline was run on the full
+2.1 M rows, which resolved the `[VERIFY]` items (see `dataset_analysis.md` §"Real-data
+findings"). Rebuilding the full scientific environment (numpy/pandas/pyarrow/
+scikit-learn/xgboost) is still deferred to avoid the disk cost until modelling starts.
+
+## D9 — Ran the full stdlib pipeline on the CNS2022 improved dataset (2026-12-25)
+Downloaded `CICIDS2017_improved.zip` (343,549,013 B) and ran `sentinelml.data.ingest`
+streaming rows straight out of the archive. 2,099,976 rows in ~49 s at ~1.15 GB peak
+RSS (the orchestration — dedup grouping dict plus per-row lists — not the `array`
+buffers, which are ~90 MB; this is the real ceiling to budget for). Confirmed, against
+real bytes: 5 daily CSVs (not the ~8 guessed), 91 columns, the duplicated
+`Fwd Header Length` column is gone, the `0x96` dash is now clean ASCII ` - `, `Label`
+is column [89] with a new `Attempted Category` [90], and 27 distinct label strings.
+
+## D10 — `Attempted` flows folded into their base class (decision D-B resolved)
+The improved release marks tried-but-failed attacks with an ` - Attempted` label
+suffix (~12 k rows, corroborated by `Attempted Category` ≥ 0). Per D-B we fold them
+into the base attack class (`DoS Hulk - Attempted` → DoS-Hulk); they are never their
+own class. `labels.is_attempted()` preserves the flag for anyone who wants to filter
+them. Also: `Botnet` (renamed from `Bot`) → Bot; the new composite `Infiltration -
+Portscan` (71,767 rows) → Infiltration family, to keep the PortScan class pure.
+
+## D11 — `Dst Port` is a feature; most identifiers are not
+Measured both ways. Excluding `Dst Port` collapsed PortScan to ~700 survivors (scan
+probes differ only by destination port, so without it they are byte-identical and
+dedup removes them) and manufactured ~77 k spurious conflicting duplicates
+dataset-wide. We therefore **keep `Dst Port`** (and `Protocol`) as features and drop
+only `id`, `Flow ID`, `Src IP`, `Dst IP`, `Src Port`, `Timestamp`, `Label` and
+`Attempted Category`. With `Dst Port` in, global conflicts fall 91,253 → 14,140.
+
+## D12 — Keep the 120 s embargo; one-shot attack bursts are reported qualitatively
+The §3.1 temporal split cuts each class×day episode 60/20/20 by time, then drops flows
+within 120 s of a cut. CICIDS2017 attacks are each a single scripted burst lasting
+minutes, so both cut points fall within one 120 s window and the embargo swallows the
+whole validation slice: DoS-Hulk, DDoS, PortScan, DoS-GoldenEye, WebAttack-XSS and
+WebAttack-SQLi all get **val = 0**, and the embargo drops 40–80 % of each dense class.
+We keep the 120 s embargo (faithful to §3.1 and to the anti-leakage intent) and accept
+that a *temporal* split within a one-shot attack is close to ill-posed: these classes
+are reported qualitatively (ties into D-D), and E3 should lean on Benign-vs-attack and
+cross-dataset evaluation rather than per-attack temporal val/test. Revisit if the
+models need real per-class validation folds.

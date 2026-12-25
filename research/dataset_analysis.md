@@ -1,8 +1,14 @@
 # CICIDS2017 — Dataset Analysis
 
-Status: literature review complete; **no data downloaded or measured yet**.
-Every claim below is tagged with its source. Claims tagged **[VERIFY]** are things
-we expect or suspect but have not confirmed; Phase 2 profiling must measure them.
+Status: literature review complete; **CNS2022 "improved" release downloaded and
+measured 2026-12-25** (see "Real-data findings" below). Every claim below is tagged
+with its source. Claims tagged **[VERIFY]** were things we expected but had not
+confirmed; the measured ones are now answered in "Real-data findings".
+
+> **Which version was measured.** All numbers in "Real-data findings" are from the
+> **CNS2022 improved** release (`CICIDS2017_improved.zip`, S4), not the original S1
+> CSVs. Several documented original-release quirks below (the duplicated column, the
+> `0x96` dash byte) are therefore *already fixed* in what we measured — noted inline.
 
 ## Sources
 
@@ -254,3 +260,67 @@ itself had 3 SQLi test flows, and all 3 were misclassified.
 - **Each attack type occurs on a single day.** This limits which splits are possible
   (see methodology.md).
 - **The capture is from 2017**, with that era's protocols, TLS versions and OSes.
+
+---
+
+## Real-data findings (CNS2022 improved, measured 2026-12-25)
+
+Measured by streaming `CICIDS2017_improved.zip` (343,549,013 B) through the stdlib
+pipeline (`sentinelml.data.{profile,labels,dedup,split,ingest}`), never extracted.
+Run: ~49 s, peak ~1.15 GB RSS, on the base M4. Config: `Dst Port` + `Protocol` +
+flow statistics as features; identifiers (`id`, `Flow ID`, `Src/Dst IP`, `Src Port`,
+`Timestamp`) and `Attempted Category` excluded; temporal 60/20/20 split per class×day
+with a 120 s embargo. See `docs/decisions.md` D9–D12.
+
+**File organisation** (resolves the §4 `[VERIFY]`): **5 CSVs, one per weekday** —
+`monday` (371,624), `tuesday` (322,078), `wednesday` (496,641), `thursday` (362,076),
+`friday` (547,557). Not the ~8 half-day files we guessed. **91 columns**; `Label` is
+column [89], followed by a new `Attempted Category` [90]. Timestamp format
+`%Y-%m-%d %H:%M:%S.%f`.
+
+**Row count** (resolves §4): **2,099,976 rows** total — *not* the "2.8 million" S3
+quotes for the original release; the improved release's corrections reduce it.
+
+**Fixed quirks** (vs §5.1/§5.2): the duplicated `Fwd Header Length` column is **gone**
+(single column at [43]); the `0x96` Windows-1252 dash is **gone** — Web-attack labels
+use clean ASCII ` - `. Our dash-folding and duplicate-column handling are retained for
+the original release but are no-ops here.
+
+**Labels** (resolves §5.2): **27 distinct strings**. 15 map directly; `Botnet` is a
+rename of `Bot`; `Infiltration - Portscan` (71,767) is a new composite; the remaining
+12 are ` - Attempted` variants (~12 k rows) folded into their base class (D10).
+
+**Duplicates** (resolves §5.6): dedup over the float32 feature bytes keeps
+**1,832,233 / 2,099,976 (87.3 %)**; drops **253,603 exact** (12.1 %) and **14,140
+conflicting** (0.67 %). Note the feature set matters enormously: excluding `Dst Port`
+raised conflicts to 91,253 and all but destroyed PortScan (D11).
+
+**Per-class split** (train/val/test by count after dedup, then 120 s embargo):
+
+| class | input | exact dup | conflict | train | val | test | embargo |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| Benign | 1,582,566 | 157,085 | 8 | 849,547 | 272,240 | 278,646 | 25,040 |
+| PortScan | 159,066 | 65,451 | 7,370 | 30,092 | 0 | 10,414 | 45,739 |
+| DoS-Hulk | 159,049 | 1 | 0 | 75,579 | 0 | 13,042 | 70,427 |
+| DDoS | 95,144 | 0 | 0 | 47,103 | 0 | 9,229 | 38,812 |
+| Infiltration-PortScan | 71,767 | 28,194 | 6,762 | 19,624 | 4,385 | 5,098 | 7,704 |
+| DoS-GoldenEye | 7,647 | 0 | 0 | 4,576 | 0 | 0 | 3,071 |
+| DoS-Slowloris | 5,706 | 3 | 0 | 3,030 | 124 | 648 | 1,901 |
+| DoS-Slowhttptest | 5,108 | 0 | 0 | 2,394 | 44 | 127 | 2,543 |
+| Bot | 4,803 | 2,869 | 0 | 1,140 | 368 | 381 | 45 |
+| FTP-Patator | 3,984 | 0 | 0 | 2,261 | 541 | 672 | 510 |
+| SSH-Patator | 2,988 | 0 | 0 | 1,690 | 403 | 503 | 392 |
+| WebAttack-BruteForce | 1,365 | 0 | 0 | 750 | 131 | 200 | 284 |
+| WebAttack-XSS | 673 | 0 | 0 | 331 | 0 | 67 | 275 |
+| Infiltration | 81 | 0 | 0 | 38 | 4 | 16 | 23 |
+| WebAttack-SQLi | 18 | 0 | 0 | 6 | 0 | 0 | 12 |
+| Heartbleed | 11 | 0 | 0 | 6 | 1 | 2 | 2 |
+
+**Caveat — the temporal split breaks one-shot attacks (D12).** Because each attack is
+a single scripted burst, the 120 s embargo around both cut points erases the whole
+validation slice for the dense classes: **val = 0 for PortScan, DoS-Hulk, DDoS,
+DoS-GoldenEye, WebAttack-XSS and WebAttack-SQLi**, and the embargo drops 40–80 % of
+each. A temporal val/test split *within* a one-shot attack is close to ill-posed;
+these classes must be treated qualitatively, and evaluation should lean on
+Benign-vs-attack and cross-dataset tests. This is the most important open methodology
+item surfaced by the real data.
