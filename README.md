@@ -45,16 +45,26 @@ scripts/             Setup and verification scripts
 
 ```bash
 xcode-select --install                 # if Command Line Tools are missing
-brew install cmake ninja libomp        # libomp: OpenMP runtime used by XGBoost
-scripts/setup_env.sh /Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13
-scripts/verify_env.sh
+brew install cmake ninja               # C++ toolchain (libomp comes with the conda stack)
+
+# Scientific stack (Phase 3 models + benchmark harness), in its own Python 3.12
+# conda env — the base conda here is 3.14, which the project does not support:
+conda env create -f environment.yml    # creates env "sentinel"
+conda activate sentinel
+
+# Run the Python tests / tools with that interpreter:
+PYTHONPATH=src python -m pytest tests/python/
 ```
 
-> **Environment note (Dec 2026):** the python.org 3.13 the `.venv` was built on was
-> removed from the reference machine to free disk space, which broke that venv. The
-> full scientific stack is not currently installed. Rebuilding it (3.13 +
-> numpy/pandas/pyarrow/scikit-learn/xgboost) is deferred until modelling starts, to
-> avoid the download/disk cost. See [docs/decisions.md](docs/decisions.md) D8.
+The stdlib-only parts (the data pipeline, the `sentinelml.models` baselines /
+logistic regression, the experiment runners) need **none** of the above — any
+CPython ≥ 3.12 runs them. The conda env is only for the scikit-learn / XGBoost
+models and `matplotlib`/`pyarrow`.
+
+> **BLAS note:** the conda-forge NumPy links a generic/OpenBLAS backend, not Apple
+> Accelerate. This is a recorded trade-off ([decisions.md](docs/decisions.md) D15)
+> made to get XGBoost's `libomp` cleanly; it affects only Python-side linear-algebra
+> timing, not the C++ engine (own NEON kernels) or correctness.
 
 ## Data pipeline (stages 1–3, stdlib-only)
 

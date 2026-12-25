@@ -1,0 +1,26 @@
+# Scientific stack for the Phase 3 models and the benchmark harness.
+#
+# Python 3.12 (the project requires >=3.12,<3.14; the reference machine's base
+# conda is 3.14, which is out of range, so the stack lives in its own env).
+# Installed from conda-forge, which provides XGBoost's libomp cleanly on macOS
+# arm64. NumPy therefore links conda-forge's BLAS (generic/OpenBLAS), not Apple
+# Accelerate — a deliberate, recorded trade-off (see docs/decisions.md D15).
+#
+#   conda env create -f environment.yml      # creates env "sentinel"
+#   conda activate sentinel
+#
+# Then run tests / tools with that interpreter, e.g.:
+#   PYTHONPATH=src python -m pytest tests/python/
+name: sentinel
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy>=2.1
+  - pandas>=2.2
+  - pyarrow>=17
+  - scikit-learn>=1.5
+  - xgboost>=2.1
+  - matplotlib-base>=3.9
+  - psutil>=6.0
+  - pytest

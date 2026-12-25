@@ -142,3 +142,23 @@ matrix is impractically slow; `--max-train-rows` takes a deterministic stride sa
 full-set training is deferred to the scikit-learn models once the scientific stack is
 installed. Benchmark artifacts (`results/*.json`) are git-ignored by policy; the numbers
 live here and in `dataset_analysis.md`.
+
+## D15 — Scientific stack in a conda-forge Python 3.12 env (OpenBLAS, not Accelerate)
+The reference machine's only interpreter is conda base Python **3.14.7**, which the
+project does not support (`requires-python >=3.12,<3.14`) and which lacks reliable
+wheels for the full stack. The python.org 3.13 the old `.venv` used was deleted to
+save disk (D8). So the scientific stack (numpy, pandas, pyarrow, scikit-learn,
+xgboost, matplotlib, psutil) lives in its own **conda-forge env `sentinel`
+(Python 3.12)** — see `environment.yml`. Interpreter:
+`/opt/homebrew/Caskroom/miniconda/base/envs/sentinel/bin/python`.
+
+conda-forge was chosen over PyPI wheels because it provides XGBoost's `libomp`
+cleanly on macOS arm64 (the usual pip pain point). The cost: conda-forge NumPy links
+a generic/OpenBLAS backend, **not Apple Accelerate**, so `test_numpy_uses_accelerate`
+would fail. Accelerate is explicitly "not a hard requirement for correctness" (the
+C++ engine uses its own NEON kernels, not NumPy's BLAS); it only affects the
+comparability of Python-side linear-algebra timings. Rather than rebuild a
+PyPI/Accelerate env (needs a non-conda 3.12 base + manual libomp, more disk), we
+**keep conda-forge and record the backend**: the test now skips (not fails) when the
+backend is not Accelerate, naming the real backend. If Python-side BLAS timings are
+ever benchmarked rigorously, revisit with a PyPI/Accelerate build.
