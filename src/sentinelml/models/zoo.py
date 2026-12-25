@@ -143,6 +143,19 @@ class XGBoost:
         enc = self._model.predict(_as_matrix(X))
         return [str(p) for p in self._encoder.inverse_transform(enc)]
 
+    @property
+    def classes_(self) -> tuple[str, ...]:
+        """Label classes in encoded order (index 0 = negative for binary)."""
+        if self._encoder is None:
+            raise RuntimeError("model is not fitted")
+        return tuple(str(c) for c in self._encoder.classes_)
+
+    def booster(self):
+        """The underlying XGBoost Booster (for serialisation via tree_export)."""
+        if self._model is None:
+            raise RuntimeError("model is not fitted")
+        return self._model.get_booster()
+
 
 class IsolationForest:
     """Unsupervised anomaly detector used as a detector: fit on benign, flag anomalies.

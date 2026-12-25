@@ -35,6 +35,7 @@ add_library(sentinel_core
     src/build_info.cpp
     src/simd.cpp
     src/linear_model.cpp
+    src/tree_model.cpp
     src/inference.cpp
     src/bench.cpp
     src/thread_pool.cpp
@@ -88,6 +89,7 @@ if(SENTINEL_BUILD_TESTS)
         tests/test_build_info.cpp
         tests/test_simd.cpp
         tests/test_linear_model.cpp
+        tests/test_tree_model.cpp
         tests/test_inference.cpp
         tests/test_bench.cpp
         tests/test_thread_pool.cpp

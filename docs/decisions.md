@@ -237,3 +237,33 @@ scikit-learn LR 0.6050, majority floor 0.0970. Decisions/conclusions:
    flagged as untestable under this split rather than quietly dragging the headline
    number — a fairer future report would score it separately or require stratified
    representation of singleton classes.
+
+## D20 — `.stm` tree-model serving format (XGBoost → C++)
+The C++ engine served only linear `.slm` models, but E1/E2 showed the deployable
+detector is XGBoost (0.9998 vs the linear 0.98). Added a tree-ensemble serving path
+so the fast engine can run the model we would actually ship.
+
+`.stm` ("Sentinel Tree Model") mirrors `.slm`: a tiny little-endian binary format
+(`sentinelml.models.tree_export`) the C++ `TreeModel` (`cpp/.../tree_model.{hpp,cpp}`)
+loads with no JSON parser. `TreeModel` exposes the same interface as `LinearModel`
+(`probability` / `classify` / `score_into` / `probabilities`) so it drops into the
+batched/threaded driver unchanged (the wiring itself is the next step). Scope: binary
+`binary:logistic` only (`kind = 1`); multiclass (E2) would need a one-vs-rest or
+softmax extension.
+
+Two correctness decisions that make Python↔C++↔XGBoost parity exact:
+1. **Parse XGBoost's saved-model JSON arrays, not `get_dump`.** The text dump prints
+   `split_condition` as a rounded decimal that need not round-trip to the internal
+   float32, so rows near a threshold can route differently. The saved arrays
+   (`left_children`, `right_children`, `split_indices`, `split_conditions`,
+   `default_left`) carry exact float32 and contiguous node indices.
+2. **Derive `base_margin` empirically** as `xgboost_margin(row) − Σ leaf(row)`,
+   asserted constant across reference rows at export time. This reproduces XGBoost's
+   raw margin by construction (sidestepping `base_score` representation differences
+   across versions) and doubles as a parser-faithfulness check.
+
+Verified: the Python reference and the C++ scorer both match XGBoost's `predict_proba`
+to < 1e-5 on the committed fixture (incl. a NaN/missing-value row) and on random
+non-linear data (`scripts/make_cpp_tree_fixture.py`, `tests/python/test_tree_export.py`,
+`cpp/tests/test_tree_model.cpp`). Next: wire `TreeModel` into `inference::score` and
+benchmark XGBoost throughput against the linear engine and pure Python.

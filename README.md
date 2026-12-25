@@ -122,6 +122,9 @@ models drop into the exact same harness.
   classification, reporting macro-F1, weighted-F1 and per-family recall
 - `sentinelml.models.zoo` — scikit-learn (logistic regression, random forest,
   isolation forest) and XGBoost behind the same interface; requires the conda env
+- `sentinelml.models.export` / `.tree_export` — serialise a trained model to the
+  C++ engine's formats: `.slm` (linear) and `.stm` (XGBoost tree ensemble), each
+  with a Python reference scorer the C++ port is checked against bit-for-bit
 
 ```bash
 # stdlib-only E1 (--max-train-rows keeps pure-Python gradient descent tractable)
