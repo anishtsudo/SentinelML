@@ -162,3 +162,35 @@ PyPI/Accelerate env (needs a non-conda 3.12 base + manual libomp, more disk), we
 **keep conda-forge and record the backend**: the test now skips (not fails) when the
 backend is not Accelerate, naming the real backend. If Python-side BLAS timings are
 ever benchmarked rigorously, revisit with a PyPI/Accelerate build.
+
+## D16 — Infinite flow-rate features treated as missing in the model zoo
+CICIDS2017 has genuine `inf` values in rate features (e.g. Flow Bytes/s, Flow
+Packets/s) for zero-duration flows; the float32 materialisation preserves them.
+The stdlib logistic regression tolerates `inf` by saturating the sigmoid, but
+scikit-learn's `check_array` rejects any non-finite input. Rather than clip `inf`
+to an arbitrary large constant (which would distort StandardScaler and the tree
+split thresholds), the zoo (`models/zoo.py`) maps `±inf` → `NaN` and handles
+missingness per model: the scikit-learn pipelines prepend a median `SimpleImputer`
+(logistic regression, random forest, isolation forest); XGBoost receives the `NaN`
+directly and uses its native default-direction missing-value splits. This is a
+cleaner, model-agnostic treatment than the stdlib saturation, and is applied
+identically at train and eval time. Noted as a small input difference versus the
+stdlib baseline when comparing E1 numbers.
+
+## D17 — E1 model zoo result: XGBoost is the detector, stdlib LR is validated
+Ran the full E1 panel (stdlib LR, scikit-learn LR / random forest / isolation
+forest, XGBoost) on the real CICIDS2017 data — all fit on the same 39,059-row
+train subsample, scored on the full 359,977-row test split (`scripts/run_e1_zoo.py`,
+`results/e1_zoo.json`). Headline macro-F1 / attack-recall: XGBoost 0.9989 / 0.9985,
+random forest 0.9972 / 0.9968, sklearn LR 0.9846 / 0.9733, stdlib LR 0.9795 /
+0.9717, isolation forest 0.7833 / 0.5978, most-frequent floor 0.4363 / 0.0000.
+
+Decisions this drives: (1) **XGBoost is the model the C++ engine should ultimately
+serve** for the binary task — it dominates on every metric. (2) The from-scratch
+stdlib logistic regression is **validated**: it lands within ~0.5 macro-F1 points
+of scikit-learn's solver on identical data, so the hand-written full-batch GD is
+correct, not just plausible. (3) **Unsupervised anomaly detection (isolation
+forest) is a fallback, not the primary approach** on this labelled dataset — benign-
+only training recovers only ~60 % of attacks. Caveat: 2 % train sample; the tree
+models would likely improve on the full train set, which is now feasible under the
+installed stack and worth a follow-up run before locking the C++ target model.

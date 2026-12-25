@@ -361,6 +361,36 @@ Python full-batch gradient descent is too slow for the full set; `--max-train-ro
 The majority-class floor scores 77 % accuracy while catching **zero** attacks — the exact
 reason accuracy is not the metric. The logistic model catches **97.2 % of attacks at
 96.5 % precision** from a 2 %-of-data sample, with no installed dependencies. This is the
-reference the scikit-learn / XGBoost models (trained on the full set, once the scientific
-stack is installed) must beat, and the baseline the C++ engine will serve. Caveats: single
-deterministic run; binary task only; multiclass (E2) and cross-dataset (E3) are pending.
+reference the scikit-learn / XGBoost models must beat, and the baseline the C++ engine will
+serve. Caveats: single deterministic run; binary task only; multiclass (E2) and
+cross-dataset (E3) are pending.
+
+### E1 — full model zoo (scikit-learn + XGBoost, 2026-12-25)
+
+Run with `scripts/run_e1_zoo.py` under the `sentinel` conda env. **Every model is fit on
+the same 39,059-row train subsample and scored on the same full 359,977-row test split**, so
+the stdlib baseline, the scikit-learn models and the anomaly detector are directly
+comparable. The scikit-learn/XGBoost models treat the dataset's `inf` flow-rate features as
+missing (median-imputed / XGBoost-native), vs the stdlib model's `inf`-saturation — a small
+input difference (decisions D16).
+
+| model | accuracy | macro-F1 | attack recall | attack precision |
+|---|--:|--:|--:|--:|
+| most_frequent (floor) | 0.7741 | 0.4363 | 0.0000 | 0.0000 |
+| stdlib_logreg | 0.9856 | 0.9795 | 0.9717 | 0.9649 |
+| sklearn_logreg | 0.9892 | 0.9846 | 0.9733 | 0.9790 |
+| random_forest | 0.9980 | 0.9972 | 0.9968 | 0.9944 |
+| **xgboost** | **0.9992** | **0.9989** | **0.9985** | **0.9982** |
+| isolation_forest | 0.8583 | 0.7833 | 0.5978 | 0.7264 |
+
+Findings. (1) **XGBoost wins decisively** — macro-F1 0.9989, catching 99.85 % of attacks at
+99.82 % precision; random forest is a close second (0.9972). (2) The tuned `sklearn_logreg`
+edges out our from-scratch `stdlib_logreg` (macro-F1 0.9846 vs 0.9795, nearly identical
+attack recall), which **validates the stdlib implementation** — the hand-written
+full-batch GD lands within ~0.5 macro-F1 points of scikit-learn's solver on the same data.
+(3) The **unsupervised IsolationForest is far weaker** (attack recall 0.60): fitting only on
+benign traffic and flagging anomalies recovers barely over half the attacks, confirming that
+on a labelled dataset like this the supervised models are the right tool and one-class
+anomaly detection is a fallback, not a substitute. Caveats: single deterministic run; 2 %
+train sample (the tree models would likely improve further on the full set); binary task
+only; E2 (multiclass) and E3 (cross-dataset) pending.

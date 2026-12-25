@@ -101,11 +101,12 @@ strategy are all injectable via `IngestConfig`. See the measured
 [real-data findings](research/dataset_analysis.md) and decisions D9–D13 in
 [docs/decisions.md](docs/decisions.md).
 
-## Phase 3 models & experiments (stdlib-only so far)
+## Phase 3 models & experiments
 
-The model layer mirrors the pipeline: standard-library only, tested on synthetic
-fixtures, every model behind one scikit-learn-shaped `fit` / `predict` interface
-so the later scikit-learn / XGBoost models drop into the same harness.
+The model layer mirrors the pipeline: the baselines and logistic regression are
+standard-library only (tested on synthetic fixtures), every model sits behind one
+scikit-learn-shaped `fit` / `predict` interface, and the scikit-learn / XGBoost
+models drop into the exact same harness.
 
 - `sentinelml.models.metrics` — confusion matrix + per-class precision/recall/F1
   with macro & weighted averages (the fixed evaluation protocol)
@@ -117,13 +118,24 @@ so the later scikit-learn / XGBoost models drop into the same harness.
   back into arrays, with `to_binary` for the benign-vs-attack task
 - `sentinelml.experiments.e1` — **E1** runner: fits the panel on train and scores
   it on an eval split, reporting macro-F1 and attack recall (not just accuracy)
+- `sentinelml.models.zoo` — scikit-learn (logistic regression, random forest,
+  isolation forest) and XGBoost behind the same interface; requires the conda env
 
 ```bash
-# run E1 on a materialised split directory (--max-train-rows keeps pure-Python
-# gradient descent tractable until the scientific stack lands)
+# stdlib-only E1 (--max-train-rows keeps pure-Python gradient descent tractable)
 PYTHONPATH=src python -m sentinelml.experiments.e1 <out_dir> \
     --max-train-rows 50000 --iters 300 --json results/e1.json
+
+# full model zoo (needs the sentinel conda env): stdlib + sklearn + XGBoost
+PYTHONPATH=src python scripts/run_e1_zoo.py <out_dir> \
+    --max-train-rows 40000 --json results/e1_zoo.json
 ```
+
+On the full 360k-row CICIDS2017 test split, **XGBoost wins** (macro-F1 0.9989,
+attack recall 0.9985); random forest is a close second (0.9972); the tuned
+scikit-learn logistic regression (0.9846) validates the from-scratch stdlib model
+(0.9795); the unsupervised isolation forest trails at 0.60 attack recall. Full
+table in [research/dataset_analysis.md](research/dataset_analysis.md).
 
 ## C++ builds
 
