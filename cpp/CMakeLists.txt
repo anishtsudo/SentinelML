@@ -31,7 +31,8 @@ endif()
 # ---------------------------------------------------------------------------
 add_library(sentinel_core
     src/build_info.cpp
-    src/simd.cpp)
+    src/simd.cpp
+    src/linear_model.cpp)
 add_library(sentinel::core ALIAS sentinel_core)
 
 target_include_directories(sentinel_core PUBLIC
@@ -70,7 +71,11 @@ if(SENTINEL_BUILD_TESTS)
 
     add_executable(sentinel_tests
         tests/test_build_info.cpp
-        tests/test_simd.cpp)
+        tests/test_simd.cpp
+        tests/test_linear_model.cpp)
     target_link_libraries(sentinel_tests PRIVATE sentinel::core GTest::gtest_main)
+    # The linear-model parity test reads committed fixtures from tests/data.
+    target_compile_definitions(sentinel_tests PRIVATE
+        SENTINEL_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     gtest_discover_tests(sentinel_tests)
 endif()
