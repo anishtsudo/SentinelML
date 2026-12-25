@@ -41,6 +41,14 @@ def _as_matrix(X: Sequence[FeatureRow]) -> np.ndarray:
     return arr
 
 
+def _attack_column(model, X: Sequence[FeatureRow], attack_label: str) -> np.ndarray:
+    """P(attack) per row from a fitted scikit-learn classifier or pipeline."""
+    if model is None:
+        raise RuntimeError("model is not fitted")
+    column = [str(c) for c in model.classes_].index(attack_label)
+    return model.predict_proba(_as_matrix(X))[:, column]
+
+
 class SklearnLogisticRegression:
     """Standardised logistic regression (StandardScaler + sklearn LogisticRegression).
 
@@ -72,6 +80,10 @@ class SklearnLogisticRegression:
         if self._model is None:
             raise RuntimeError("model is not fitted")
         return [str(p) for p in self._model.predict(_as_matrix(X))]
+
+    def attack_scores(self, X: Sequence[FeatureRow], attack_label: str = "attack") -> np.ndarray:
+        """P(attack) per row, for threshold-free metrics."""
+        return _attack_column(self._model, X, attack_label)
 
 
 class RandomForest:
@@ -106,6 +118,10 @@ class RandomForest:
         if self._model is None:
             raise RuntimeError("model is not fitted")
         return [str(p) for p in self._model.predict(_as_matrix(X))]
+
+    def attack_scores(self, X: Sequence[FeatureRow], attack_label: str = "attack") -> np.ndarray:
+        """P(attack) per row, for threshold-free metrics."""
+        return _attack_column(self._model, X, attack_label)
 
 
 class XGBoost:
@@ -142,6 +158,11 @@ class XGBoost:
             raise RuntimeError("model is not fitted")
         enc = self._model.predict(_as_matrix(X))
         return [str(p) for p in self._encoder.inverse_transform(enc)]
+
+    def attack_scores(self, X: Sequence[FeatureRow], attack_label: str = "attack") -> np.ndarray:
+        """P(attack) per row, for threshold-free metrics."""
+        column = self.classes_.index(attack_label)
+        return self._model.predict_proba(_as_matrix(X))[:, column]
 
     @property
     def classes_(self) -> tuple[str, ...]:

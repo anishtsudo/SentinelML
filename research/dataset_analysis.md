@@ -363,7 +363,7 @@ reason accuracy is not the metric. The logistic model catches **97.2 % of attack
 96.5 % precision** from a 2 %-of-data sample, with no installed dependencies. This is the
 reference the scikit-learn / XGBoost models must beat, and the baseline the C++ engine will
 serve. Caveats: single deterministic run; binary task only; multiclass (E2) and
-cross-dataset (E3) are pending.
+cross-dataset (E5) are pending.
 
 ### E1 — full model zoo (scikit-learn + XGBoost, 2026-12-25)
 
@@ -393,7 +393,7 @@ benign traffic and flagging anomalies recovers barely over half the attacks, con
 on a labelled dataset like this the supervised models are the right tool and one-class
 anomaly detection is a fallback, not a substitute. Caveats: single deterministic run; 2 %
 train sample (the tree models would likely improve further on the full set); binary task
-only; E2 (multiclass) and E3 (cross-dataset) pending.
+only; E2 (multiclass) and E5 (cross-dataset) pending.
 
 ### E1 — full training set (all 1,093,627 train rows, 2026-12-25)
 
@@ -425,7 +425,7 @@ is largely a property of **CICIDS2017, not of the models**: its flow features ar
 separable and several attack classes are trivially distinguishable, a well-known criticism of
 the dataset. These numbers should be read as "the models fit this dataset essentially
 perfectly," not as a claim of real-world intrusion-detection accuracy — which is precisely why
-**E3 (cross-dataset evaluation on UNSW-NB15)** is the experiment that actually tests
+**E5 (cross-dataset evaluation on UNSW-NB15)** is the experiment that actually tests
 generalisation.
 
 ## E2 — coarse attack-family multiclass (2026-12-25)
@@ -471,5 +471,74 @@ in test), so its F1 is 0 for every model and caps macro-F1 at 8/9 ≈ 0.889. The
 0.8736 sit within ~0.015 of that ceiling; computed over the eight *testable* families their
 macro-F1 is ≈ 0.983. The remaining honest gap is Infiltration (14 test instances, recall
 0.79). Caveat: Heartbleed is untestable under this split and should be reported separately;
-and as with E1, these are in-dataset scores — E3 (cross-dataset) remains the real
+and as with E1, these are in-dataset scores — E5 (cross-dataset, below) is the real
 generalisation test.
+
+## E5 — cross-dataset: CICIDS2017 vs UNSW-NB15 (2026-12-25)
+
+**The near-perfect E1 detector does not transfer.** Each model was trained on one network
+and tested on the other, using the 76 features both datasets share. Every row of a test set
+is the same for all training sources, so "trained elsewhere" and "trained at home" compare
+directly (`scripts/run_e5_cross.py`).
+
+| model | CIC → CIC | UNSW → UNSW | **CIC → UNSW** | **UNSW → CIC** |
+|---|--:|--:|--:|--:|
+| xgboost | 1.0000 | 0.9944 | **0.697** | **0.388** |
+| random_forest | 1.0000 | 0.9937 | **0.475** | **0.279** |
+| sklearn_logreg | 0.9977 | 0.9876 | **0.427** | **0.222** |
+
+ROC-AUC; 0.5 is random guessing. With the alert threshold set for 1 % false positives on the
+training network, XGBoost trained on CICIDS2017 flags 71 % of UNSW attacks but also **38 % of
+benign flows**. Retuning the threshold does not rescue it: at 1 % false positives on UNSW it
+catches 0.07 % of attacks. No attack class transfers well (per-class AUC 0.64 to 0.76).
+
+**Data.** CIC-UNSW-NB15 is UNSW-NB15 traffic re-extracted with CICFlowMeter by the Canadian
+Institute for Cybersecurity, so its columns match ours by name. We used the 196 MB sampled file
+(all attack flows, sampled benign). The official download sits behind a personal-details form,
+so the copy came from Hugging Face (`bencorn/CIC-UNSW-NB15`); its counts match the official page
+for all ten classes. SHA-256 of `Data.csv`:
+`60d55f4f8f1e72bdfa2e0c1c74c03ac301bd880af321fdad1ba453950a7aa16a`. Our duplicate policy (D-F)
+takes 447,915 rows to 305,105.
+
+**Why it fails.**
+- *Features change meaning.* Taken one at a time, 39 features carry signal on both networks
+  (AUC more than 0.05 from chance), and 26 of them point in **opposite directions**. Attacks have
+  high packet rates in CICIDS2017 and low ones in UNSW, for example. This is how a model ends up
+  below 0.5.
+- *Even normal traffic looks different.* A classifier tells which network a benign flow came from
+  with AUC 1.000.
+- *The model leans on a few shortcuts.* RST Flag Count supplies 62 % of XGBoost's total gain on
+  CICIDS2017 (set in 93.5 % of attack flows, 10.1 % of benign), and Bwd PSH Flags another 19 %.
+  In UNSW the first is almost never set and the second is always zero.
+
+**What changes the result (XGBoost ROC-AUC).** The variants were tried after seeing the
+main result, so read them as diagnosis, not as a proposed fix.
+
+| variant | CIC → UNSW | UNSW → CIC |
+|---|--:|--:|
+| as above | 0.697 | 0.388 |
+| without RST Flag Count | 0.680 | 0.337 |
+| without 5 host-fingerprint features (window sizes, header lengths) | 0.821 | 0.548 |
+| each feature rank-normalised within its own network | 0.837 | 0.443 |
+
+Dropping the fingerprint features costs almost nothing at home (0.9997), but none of these is
+usable: recall at 1 % false positives on UNSW stays below 10 %. **Training on both networks**
+does work on both (AUC 1.0000 and 0.9944), but that only shows the model can learn two known
+networks, not that it would handle a third. One shared threshold also gives uneven alarms:
+0.4 % false positives on CICIDS2017 and 4.2 % on UNSW.
+
+**Limits.**
+- **The extraction tool is a confound.** Our CICIDS2017 files come from a corrected CICFlowMeter;
+  CIC-UNSW-NB15 lacks that version's extra columns. Practically no UNSW flow has an RST, scans
+  included, which looks like a tool difference rather than real traffic. About 21 % of benign and
+  30 % of attack TCP-like UNSW flows contain no SYN, consistent with the connection-splitting bug
+  in S3; leaving those out raises CIC → UNSW from 0.70 to 0.83. So some of the drop comes from
+  tooling, and this experiment cannot say how much. Running one extractor on both captures would.
+- **The exact transfer numbers are unstable.** UNSW → CIC gave 0.39, 0.41 and 0.47 over three UNSW
+  split seeds. The conclusion holds in all of them; the second decimal does not. The bootstrap
+  intervals in the JSON cover flow sampling only, not this.
+- UNSW has no timestamps in this file, so its split is random and UNSW → UNSW is optimistic. With 76
+  features instead of 83, 6.6 % of CICIDS2017 test rows also appear in training, which flatters
+  CIC → CIC slightly. Neither affects the transfer results.
+- UNSW "benign" means "matched no ground-truth record", so it may hide some unlabelled attacks.
+- This is one pair of networks, both synthetic testbeds.

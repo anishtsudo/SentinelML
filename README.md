@@ -17,7 +17,7 @@ Apple clang 21, Python 3.12. Run `python -m sentinelml.env` for the full report.
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
 | 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest, materialize; 131 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed float32 materialization ready |
-| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — E1 (binary) and E2 (attack family) run on the full CICIDS2017 split: XGBoost macro-F1 0.9998 binary, 0.8736 by family — see [research/dataset_analysis.md](research/dataset_analysis.md). Remaining: MLP, E3 cross-dataset |
+| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — E1 (binary) and E2 (attack family) run on the full CICIDS2017 split: XGBoost macro-F1 0.9998 binary, 0.8736 by family — see [research/dataset_analysis.md](research/dataset_analysis.md). E5 (cross-dataset) run against UNSW-NB15: the detector does **not** transfer (ROC-AUC 1.00 → 0.70). Remaining: MLP, E3 unseen attack families |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | in progress — linear (`.slm`, NEON) and XGBoost (`.stm`) models served through one batched, multi-threaded engine; XGBoost output matches the original on all 359,977 test rows (0 label differences); trees scored 16 rows in lockstep, branch-free |
 | 5 | Benchmarking framework | in progress — `sentinel_bench` thread scaling plus Python and XGBoost baselines. 8 threads: linear ~294 M rows/s, XGBoost ~10.8 M rows/s, ~2.3× faster than XGBoost's own predictor — see [docs/benchmarks.md](docs/benchmarks.md) |
 | 6 | Streaming replay prototype | in progress — `sentinel_stream` replays micro-batch ticks with per-tick latency and optional pacing. Median for a 1,024-flow tick: linear ~7 µs (1 thread), XGBoost ~140 µs (4 threads) — see [docs/benchmarks.md](docs/benchmarks.md) |
@@ -150,7 +150,13 @@ which is the real argument for tree models. Macro-F1 is capped at 8/9 ≈ 0.889 
 Heartbleed has zero test support under the D13 split.
 
 Those near-perfect in-dataset scores reflect how separable CICIDS2017 is, not
-real-world accuracy — cross-dataset evaluation (E3) is what will test generalisation.
+real-world accuracy, and E5 shows it.
+
+**E5 (cross-dataset):** trained on CICIDS2017 and tested on UNSW-NB15, XGBoost falls from
+ROC-AUC 1.0000 to **0.697**, and to **0.388** in the other direction (0.5 is guessing). At its
+deployed threshold it would flag 38 % of UNSW's normal traffic. Of the 39 features that carry
+signal on both networks, 26 point in opposite directions. Part of the gap comes from the two
+datasets using different versions of the flow extractor, which this test cannot separate out.
 Full tables and caveats in [research/dataset_analysis.md](research/dataset_analysis.md).
 
 ## C++ builds

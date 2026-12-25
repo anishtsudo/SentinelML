@@ -7,9 +7,9 @@ reproducible report. The experiments mirror the methodology:
 
 * **E1** — binary benign-vs-attack detection (:mod:`.e1`).
 * **E2** — coarse-family multiclass (added with the scikit-learn models).
-* **E3** — cross-dataset generalisation to UNSW-NB15.
+* **E5** — cross-dataset generalisation to UNSW-NB15 (:mod:`.e5`; needs numpy).
 
-The runners are standard-library only and model-agnostic: they take anything
+The E1 and E2 runners are standard-library only and model-agnostic: they take anything
 implementing the ``fit`` / ``predict`` interface, so the later scikit-learn and
 XGBoost models drop into the same harness and produce comparable numbers.
 """

@@ -207,7 +207,7 @@ target but only on a hair; random forest is an equally defensible choice. (2) Th
 model has plateaued (more data does not move it), and the unsupervised detector does not
 improve either. (3) **The near-perfect scores are a property of CICIDS2017, not evidence of
 real-world accuracy** — its flows are highly separable. This reframes the remaining work:
-E3 (cross-dataset on UNSW-NB15) is the experiment that actually tests generalisation, and is
+E5 (cross-dataset on UNSW-NB15) is the experiment that actually tests generalisation, and is
 now the priority over further tuning on CICIDS2017.
 
 ## D19 — E2 coarse-family taxonomy and multiclass result
@@ -309,3 +309,22 @@ written-out version of the scoring contract.
 
 The loader now validates tree structure (rejecting cycles, shared children and impossible
 node counts), so scoring needs no guards.
+
+## D23 — Cross-dataset test on CIC-UNSW-NB15 (decision D-G resolved)
+Neither option listed under D-G was needed: CIC-UNSW-NB15 is UNSW-NB15 already re-extracted
+with CICFlowMeter, sharing 76 of our 83 features by name. We use the 196 MB sampled file; the
+1.9 GB full file adds only ports, protocol, IPs and timestamps. Destination port is therefore absent, which
+suits a transfer test because port numbers are specific to a network's services.
+
+Choices:
+- Every training source is scored on the same test rows, with a home-trained control.
+- The headline threshold comes from the training network's validation split only.
+- Models that will be deployed keep their 83 features; the 76-feature models exist only for E5.
+
+Result: ROC-AUC falls from 1.0000 to 0.697 (XGBoost, CIC to UNSW) and 0.388 in reverse.
+Part of that is a CICFlowMeter version difference we cannot separate out (see
+research/dataset_analysis.md). **Consequence: E1's 0.9998 must never be quoted as detection
+accuracy on other networks.** A new network needs its own labelled data and threshold.
+
+Naming: earlier notes called this experiment E3. The methodology's name is E5; its E3
+(leave one attack family out) has not been run.
