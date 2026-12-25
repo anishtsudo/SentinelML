@@ -34,7 +34,9 @@ results/*
 *.pkl
 *.joblib
 *.ubj
-/models/        # top-level trained-binary output dir (NOT src/sentinelml/models)
+# Top-level trained-binary output dir (NOT the src/sentinelml/models source package,
+# and NOT cpp/tests/data/*.slm which are committed test fixtures).
+/models/
 
 # --- Secrets: never commit ---
 .env
