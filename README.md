@@ -116,8 +116,10 @@ models drop into the exact same harness.
   standardises from train stats, full-batch gradient descent, deterministic
 - `sentinelml.models.dataset` — loads the stage-3 `.f32` / `.labels` / manifest
   back into arrays, with `to_binary` for the benign-vs-attack task
-- `sentinelml.experiments.e1` — **E1** runner: fits the panel on train and scores
+- `sentinelml.experiments.e1` — **E1** runner (binary): fits the panel and scores
   it on an eval split, reporting macro-F1 and attack recall (not just accuracy)
+- `sentinelml.experiments.e2` — **E2** runner (multiclass): coarse attack-family
+  classification, reporting macro-F1, weighted-F1 and per-family recall
 - `sentinelml.models.zoo` — scikit-learn (logistic regression, random forest,
   isolation forest) and XGBoost behind the same interface; requires the conda env
 
@@ -126,19 +128,27 @@ models drop into the exact same harness.
 PYTHONPATH=src python -m sentinelml.experiments.e1 <out_dir> \
     --max-train-rows 50000 --iters 300 --json results/e1.json
 
-# full model zoo (needs the sentinel conda env): stdlib + sklearn + XGBoost
-PYTHONPATH=src python scripts/run_e1_zoo.py <out_dir> \
-    --max-train-rows 40000 --json results/e1_zoo.json
+# full model zoo (needs the sentinel conda env): E1 binary, E2 multiclass
+PYTHONPATH=src python scripts/run_e1_zoo.py <out_dir> --max-train-rows 0 \
+    --exclude stdlib_logreg --json results/e1_zoo.json
+PYTHONPATH=src python scripts/run_e2_zoo.py <out_dir> --max-train-rows 0 \
+    --json results/e2_zoo.json
 ```
 
-Trained on all 1.09M rows and scored on the full 360k-row CICIDS2017 test split,
-**XGBoost and random forest are tied and near-perfect** (macro-F1 0.9998 / 0.9997);
-the scikit-learn logistic regression plateaus at 0.9831 (it validates the
-from-scratch stdlib model at 0.9795 on a smaller sample); the unsupervised
-isolation forest trails at 0.59 attack recall. Those near-perfect tree scores
-reflect how separable CICIDS2017 is, not real-world accuracy — cross-dataset
-evaluation (E3) is what will test generalisation. Full tables and caveats in
-[research/dataset_analysis.md](research/dataset_analysis.md).
+**E1 (binary), full 1.09M-row train / 360k-row test:** XGBoost and random forest are
+tied and near-perfect (macro-F1 0.9998 / 0.9997); scikit-learn logistic regression
+plateaus at 0.9831 (validating the from-scratch stdlib model at 0.9795); the
+isolation forest trails at 0.59 attack recall.
+
+**E2 (coarse family):** accuracy stays 0.9998 but macro-F1 drops to **0.8736** for
+both trees — naming the family is genuinely harder. The linear model collapses on
+minority families (Bot 0.02, WebAttack 0.05 recall) where the trees reach 0.98–1.0,
+which is the real argument for tree models. Macro-F1 is capped at 8/9 ≈ 0.889 because
+Heartbleed has zero test support under the D13 split.
+
+Those near-perfect in-dataset scores reflect how separable CICIDS2017 is, not
+real-world accuracy — cross-dataset evaluation (E3) is what will test generalisation.
+Full tables and caveats in [research/dataset_analysis.md](research/dataset_analysis.md).
 
 ## C++ builds
 

@@ -427,3 +427,49 @@ the dataset. These numbers should be read as "the models fit this dataset essent
 perfectly," not as a claim of real-world intrusion-detection accuracy — which is precisely why
 **E3 (cross-dataset evaluation on UNSW-NB15)** is the experiment that actually tests
 generalisation.
+
+## E2 — coarse attack-family multiclass (2026-12-25)
+
+E1 asks "attack or not"; E2 asks "which family". Canonical labels are collapsed to
+nine families (`dataset.to_family`, taxonomy in decisions D19): Benign, Bot,
+BruteForce, DDoS, DoS, Heartbleed, Infiltration, PortScan, WebAttack. Multiclass-
+capable panel only (`scripts/run_e2_zoo.py`): majority floor, scikit-learn logistic
+regression, random forest, XGBoost. Trained on all 1,093,627 rows, scored on the full
+359,977-row test split (163 s wall / 5.5 GB peak RSS).
+
+| model | accuracy | macro-F1 | weighted-F1 |
+|---|--:|--:|--:|
+| most_frequent (floor) | 0.7741 | 0.0970 | 0.6755 |
+| sklearn_logreg | 0.9927 | 0.6050 | 0.9918 |
+| random_forest | 0.9998 | **0.8736** | 0.9998 |
+| xgboost | 0.9998 | **0.8736** | 0.9998 |
+
+Per-family recall (full-train):
+
+| family | test support | sklearn_logreg | random_forest | xgboost |
+|---|--:|--:|--:|--:|
+| Benign | 278,646 | 0.9953 | 0.9999 | 0.9999 |
+| Bot | 386 | 0.0207 | 0.9922 | 1.0000 |
+| BruteForce | 1,393 | 0.9835 | 1.0000 | 1.0000 |
+| DDoS | 19,028 | 0.9997 | 1.0000 | 1.0000 |
+| DoS | 35,489 | 0.9924 | 0.9999 | 0.9999 |
+| Heartbleed | 0 | — | — | — |
+| Infiltration | 14 | 0.3571 | 0.7857 | 0.7857 |
+| PortScan | 24,611 | 0.9905 | 0.9988 | 0.9987 |
+| WebAttack | 410 | 0.0463 | 0.9756 | 0.9829 |
+
+Findings. (1) **Accuracy/weighted-F1 stay ~0.99 but macro-F1 collapses** (XGBoost 0.9998
+binary → 0.8736 here): the headline binary near-perfection hides that naming the family is
+genuinely harder, and macro-F1 — which weights every family equally — exposes it. This is the
+whole point of E2. (2) **Trees dominate the minority families where the linear model fails
+outright**: Bot (sklearn LR 0.02 recall vs trees 0.99–1.0) and WebAttack (0.05 vs 0.98) are
+non-linearly separable; the linear model's 0.605 macro-F1 is almost entirely minority-class
+misses. (3) **Random forest and XGBoost are exactly tied again** (0.8736), consistent with
+E1 full-train. (4) **The macro-F1 ceiling is structural, not model-limited**: Heartbleed has
+**zero test instances** (only 11 exist dataset-wide; the D13 temporal/group split placed none
+in test), so its F1 is 0 for every model and caps macro-F1 at 8/9 ≈ 0.889. The trees at
+0.8736 sit within ~0.015 of that ceiling; computed over the eight *testable* families their
+macro-F1 is ≈ 0.983. The remaining honest gap is Infiltration (14 test instances, recall
+0.79). Caveat: Heartbleed is untestable under this split and should be reported separately;
+and as with E1, these are in-dataset scores — E3 (cross-dataset) remains the real
+generalisation test.

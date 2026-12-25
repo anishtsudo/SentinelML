@@ -209,3 +209,31 @@ improve either. (3) **The near-perfect scores are a property of CICIDS2017, not 
 real-world accuracy** — its flows are highly separable. This reframes the remaining work:
 E3 (cross-dataset on UNSW-NB15) is the experiment that actually tests generalisation, and is
 now the priority over further tuning on CICIDS2017.
+
+## D19 — E2 coarse-family taxonomy and multiclass result
+Collapsed the CNS2022 canonical labels into nine coarse families by attack
+*mechanism* (`dataset.FAMILY_MAP` / `to_family`): Benign; Bot; BruteForce
+(FTP/SSH-Patator); DDoS; DoS (all DoS-* variants); Heartbleed; Infiltration;
+PortScan; WebAttack (BruteForce/XSS/SQLi). Two non-obvious calls:
+`Infiltration-PortScan` → **PortScan** (its flows are scans; the attacker's internal
+recon), keeping plain `Infiltration` (data movement) separate; and keeping `DDoS`
+separate from `DoS`. `to_family` raises on an unmapped label so new data cannot
+silently form a stray class.
+
+Full-train E2 (all 1.09M rows, `scripts/run_e2_zoo.py`, results/e2_zoo_full.json):
+random forest and XGBoost tie at macro-F1 **0.8736** (accuracy/weighted-F1 0.9998),
+scikit-learn LR 0.6050, majority floor 0.0970. Decisions/conclusions:
+
+1. **Macro-F1 is the right E2 metric and it is honest about difficulty.** The binary
+   near-perfection (E1 0.9998) does not carry over — naming the family is harder, and
+   macro-F1 (equal weight per family) drops to 0.87 where accuracy stays at 0.9998.
+2. **Trees are required for minority families.** The linear model collapses on Bot
+   (0.02 recall) and WebAttack (0.05); the trees get 0.99–1.0. This, not the binary
+   task, is the real argument for XGBoost/RF over logistic regression.
+3. **The macro-F1 ceiling is a split artifact, reported explicitly.** Heartbleed has
+   zero test instances (11 exist dataset-wide; the D13 temporal/group split placed
+   none in test), capping macro-F1 at 8/9 ≈ 0.889. The trees (0.8736) are within ~0.015
+   of that; over the eight testable families their macro-F1 is ≈ 0.983. Heartbleed is
+   flagged as untestable under this split rather than quietly dragging the headline
+   number — a fairer future report would score it separately or require stratified
+   representation of singleton classes.

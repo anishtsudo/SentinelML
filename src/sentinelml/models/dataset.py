@@ -24,6 +24,33 @@ BENIGN = "Benign"
 ATTACK = "attack"
 BENIGN_BINARY = "benign"
 
+# Coarse attack-family taxonomy for E2 (multiclass). The CNS2022 "improved"
+# CICIDS2017 labels are collapsed by attack *mechanism* — the signal a flow-level
+# classifier can actually see — into families. Rationale for the non-obvious ones:
+#   * all DoS-* variants -> "DoS"; the distributed DDoS is kept separate.
+#   * "Infiltration-PortScan" is the internal scan run after a host is
+#     compromised; its flows look like scanning, so it joins "PortScan". The
+#     plain "Infiltration" (data movement) stays its own family. See decisions D19.
+#   * the two Patators -> "BruteForce"; the three WebAttack-* -> "WebAttack".
+FAMILY_MAP: dict[str, str] = {
+    "Benign": "Benign",
+    "DoS-Hulk": "DoS",
+    "DoS-GoldenEye": "DoS",
+    "DoS-Slowloris": "DoS",
+    "DoS-Slowhttptest": "DoS",
+    "DDoS": "DDoS",
+    "PortScan": "PortScan",
+    "Infiltration-PortScan": "PortScan",
+    "Infiltration": "Infiltration",
+    "FTP-Patator": "BruteForce",
+    "SSH-Patator": "BruteForce",
+    "WebAttack-BruteForce": "WebAttack",
+    "WebAttack-XSS": "WebAttack",
+    "WebAttack-SQLi": "WebAttack",
+    "Bot": "Bot",
+    "Heartbleed": "Heartbleed",
+}
+
 
 @dataclass(frozen=True)
 class Dataset:
@@ -89,3 +116,19 @@ def load_split(out_dir: str | Path, split: str) -> Dataset:
 def to_binary(labels: list[str], benign: str = BENIGN) -> list[str]:
     """Map canonical labels to ``"benign"`` / ``"attack"`` for binary detection."""
     return [BENIGN_BINARY if label == benign else ATTACK for label in labels]
+
+
+def to_family(labels: list[str], mapping: dict[str, str] = FAMILY_MAP) -> list[str]:
+    """Map canonical labels to coarse attack families (E2 multiclass).
+
+    Raises ``KeyError`` on an unmapped label rather than silently passing it
+    through, so a new label in future data is caught instead of forming a
+    stray class.
+    """
+    out: list[str] = []
+    for label in labels:
+        try:
+            out.append(mapping[label])
+        except KeyError as exc:
+            raise KeyError(f"no family mapping for canonical label {label!r}") from exc
+    return out
