@@ -191,12 +191,15 @@ def test_run_ingest_temporal_split_per_episode(tmp_path: Path) -> None:
     cfg = _config(split=SplitConfig(train_frac=0.6, val_frac=0.2, embargo=0.0))
     result = run_ingest(csv_path, cfg)
     summary = result.summary()
-    assert summary["split"] == {"train": 6, "val": 2, "test": 2, "drop": 0}
-    assert summary["per_class_split"]["Benign"] == {
+    assert summary["split"] == {"train": 6, "val": 2, "test": 2, "embargo_drop": 0}
+    assert summary["per_class"]["Benign"] == {
+        "input": 10,
+        "dropped_exact": 0,
+        "dropped_conflicting": 0,
         "train": 6,
         "val": 2,
         "test": 2,
-        "drop": 0,
+        "embargo_drop": 0,
     }
 
 
@@ -250,7 +253,7 @@ def test_write_report_emits_summary_and_manifest(tmp_path: Path) -> None:
     csv_path = tmp_path / "d.csv"
     _write_csv(csv_path, ["5,5,0,BENIGN", "5,5,0,DoS Hulk", "7,7,0,BENIGN"])
     result = run_ingest(csv_path, _config())
-    out = write_report(result, tmp_path / "results", version="test")
+    out = write_report(result, tmp_path / "results", version="test", write_manifest=True)
     summary = json.loads(out["summary"].read_text())
     assert summary["version"] == "test"
     assert summary["dedup"]["dropped_conflicting"] == 2
@@ -258,3 +261,13 @@ def test_write_report_emits_summary_and_manifest(tmp_path: Path) -> None:
     reasons = {entry["reason"] for entry in manifest}
     assert "conflicting" in reasons
     assert all("member" in e and "row_index" in e for e in manifest)
+
+
+def test_write_report_omits_manifest_by_default(tmp_path: Path) -> None:
+    # The per-row manifest is opt-in (it is hundreds of MB on real data).
+    csv_path = tmp_path / "d.csv"
+    _write_csv(csv_path, ["5,5,0,BENIGN", "5,5,0,DoS Hulk"])
+    result = run_ingest(csv_path, _config())
+    out = write_report(result, tmp_path / "results", version="test")
+    assert "manifest" not in out
+    assert out["summary"].exists()

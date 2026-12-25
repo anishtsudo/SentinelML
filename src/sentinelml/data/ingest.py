@@ -39,7 +39,7 @@ from .dedup import CONFLICTING, EXACT_DUPLICATE, KEEP, DedupResult, dedup
 from .dedup import DROP as DEDUP_DROP
 from .labels import map_label
 from .split import DROP as SPLIT_DROP
-from .split import SplitConfig, assign_splits, split_counts
+from .split import SplitConfig, assign_splits
 
 csv.field_size_limit(10_000_000)
 
@@ -269,12 +269,45 @@ class IngestResult:
     canonical: list[str]
 
     def summary(self) -> dict[str, Any]:
-        """JSON-serialisable counts: totals, dedup, split, and per-class split."""
-        split = split_counts(self.assignments)
+        """JSON-serialisable counts that never conflate dedup- and embargo-drops.
+
+        Per class (by canonical name): ``input`` rows, ``dropped_exact`` /
+        ``dropped_conflicting`` (dedup, §3.7), then among the survivors
+        ``train`` / ``val`` / ``test`` / ``embargo_drop`` (§3.1). The top-level
+        ``split`` block is the sum over classes.
+        """
+
+        def _bucket() -> dict[str, int]:
+            return {
+                "input": 0,
+                "dropped_exact": 0,
+                "dropped_conflicting": 0,
+                "train": 0,
+                "val": 0,
+                "test": 0,
+                "embargo_drop": 0,
+            }
+
         per_class: dict[str, dict[str, int]] = {}
-        for canonical, assign in zip(self.canonical, self.assignments, strict=True):
-            bucket = per_class.setdefault(canonical, {"train": 0, "val": 0, "test": 0, "drop": 0})
-            bucket[assign] += 1
+        for canon, reason, assign in zip(
+            self.canonical, self.dedup.reasons, self.assignments, strict=True
+        ):
+            b = per_class.setdefault(canon, _bucket())
+            b["input"] += 1
+            if reason == EXACT_DUPLICATE:
+                b["dropped_exact"] += 1
+            elif reason == CONFLICTING:
+                b["dropped_conflicting"] += 1
+            elif assign == SPLIT_DROP:
+                b["embargo_drop"] += 1
+            else:
+                b[assign] += 1
+
+        split = {"train": 0, "val": 0, "test": 0, "embargo_drop": 0}
+        for b in per_class.values():
+            for k in split:
+                split[k] += b[k]
+
         return {
             "n_rows": self.n_rows,
             "n_malformed": self.n_malformed,
@@ -282,10 +315,9 @@ class IngestResult:
                 "kept": self.dedup.kept,
                 "dropped_exact": self.dedup.dropped_exact,
                 "dropped_conflicting": self.dedup.dropped_conflicting,
-                "per_label": self.dedup.per_label,
             },
             "split": split,
-            "per_class_split": per_class,
+            "per_class": per_class,
         }
 
     def dropped_manifest(self) -> list[dict[str, Any]]:
@@ -383,13 +415,14 @@ def write_report(
     out_dir: str | Path,
     *,
     version: str = "unknown",
-    write_manifest: bool = True,
+    write_manifest: bool = False,
 ) -> dict[str, Path]:
-    """Write compact artifacts (summary JSON, optional dropped manifest).
+    """Write the compact summary JSON; the per-row manifest only on request.
 
-    No per-row split file is written by default — the whole-dataset assignment
-    belongs with the materialised features in a later stage, not here, so the
-    kept footprint stays in the low MB.
+    The summary (a few KB) carries every count. The full dropped-row manifest is
+    one entry per removed flow — hundreds of MB on the real dataset — so it is
+    **opt-in** (``write_manifest=True``); the per-row split assignment belongs
+    with the materialised features in a later stage, not here.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
