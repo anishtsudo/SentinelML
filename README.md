@@ -16,7 +16,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 | Phase | Component | State |
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
-| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stage-1 profiler, label mapping, temporal-split and duplicate-policy logic implemented (stdlib-only, 78 tests); dataset not yet downloaded |
+| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stage-1 profiler plus label-mapping, temporal-split, duplicate-policy and streaming-ingest logic implemented (stdlib-only, 100 tests); dataset not yet downloaded |
 | 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | not started |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | not started |
 | 5 | Benchmarking framework | not started |
@@ -26,7 +26,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 
 ```
 src/sentinelml/      Python package (data, models, benchmarks — added per phase)
-src/sentinelml/data/ Data pipeline (stdlib-only): profile.py, labels.py, split.py, dedup.py
+src/sentinelml/data/ Data pipeline (stdlib-only): profile.py, labels.py, split.py, dedup.py, ingest.py
 tests/python/        pytest suites
 cpp/include/sentinel Public C++ headers for the inference engine
 cpp/src/             C++ implementation
@@ -56,20 +56,35 @@ scripts/verify_env.sh
 > numpy/pandas/pyarrow/scikit-learn/xgboost) is deferred until modelling starts, to
 > avoid the download/disk cost. See [docs/decisions.md](docs/decisions.md) D8.
 
-## Data profiling (stage 1)
+## Data pipeline (stages 1–2, stdlib-only)
 
-The profiler is **standard-library only** — no third-party packages, no dataset — so
-it runs on any CPython ≥ 3.11 with nothing installed:
+The whole pipeline is **standard-library only** — no third-party packages, no
+dataset — so it runs on any CPython ≥ 3.11 with nothing installed:
+
+- `profile.py` — streaming read-only CSV profiler (§3.2)
+- `labels.py` — raw-label → canonical class + family mapping (§3.8)
+- `dedup.py` — duplicate policy: keep earliest exact duplicate, drop conflicting
+  groups (§3.7)
+- `split.py` — temporally-blocked train/val/test split with embargo (§3.1)
+- `ingest.py` — composes the above into one **streaming** pass that reads rows
+  straight out of a `.zip` (never extracted), a directory, or a single CSV, and
+  writes compact JSON artifacts (summary + dropped-row manifest)
 
 ```bash
-# tests use tiny synthetic fixtures; no real data needed
+# tests use tiny synthetic CSV/zip fixtures; no real data needed
 PYTHONPATH=src python -m pytest \
   tests/python/test_profile.py tests/python/test_labels.py \
-  tests/python/test_split.py tests/python/test_dedup.py
+  tests/python/test_split.py tests/python/test_dedup.py tests/python/test_ingest.py
 
-# run it over CSVs once a dataset is present (writes results/profile_<version>.json)
+# profile CSVs once a dataset is present (writes results/profile_<version>.json)
 PYTHONPATH=src python -m sentinelml.data.profile data/raw/<version> --version <version>
 ```
+
+Ingest is designed to run on the corrected CICIDS2017 CSV zip in place: it
+streams members out of the archive, so peak disk is the zip itself and peak RAM
+is bounded (per-row columns live in `array` buffers). Column selection,
+timestamp parsing and the episode key are injectable via `IngestConfig`, pending
+the real header (`[VERIFY]` items in [research/](research/)).
 
 ## C++ builds
 
