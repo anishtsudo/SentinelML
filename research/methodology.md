@@ -284,8 +284,8 @@ The policy is finalised after profiling. Proposed:
   - a coarse family: Benign, DoS, DDoS, PortScan, BruteForce, WebAttack, Bot,
     Infiltration, Heartbleed.
 - An unmapped label fails the pipeline.
-- `Attempted` flows (S3/S4) are mapped according to decision D-B. They are never
-  their own class (S4).
+- `Attempted` flows (S3/S4) are folded into their attack class (docs/decisions.md D10). They
+  are never their own class (S4).
 
 ### 3.9 Testing the pipeline
 
@@ -307,7 +307,7 @@ embargo) behave as specified. Tests never need the real dataset.
 | ID | Decision | Recommendation | Needs |
 |---|---|---|---|
 | D-A | Dataset version | CNS2022 improved for E1/E3–E6; original only for E2 | Verify columns and timestamps after download |
-| D-B | `Attempted` flows | Relabel as Benign (authors' guidance, S4); sensitivity run with them dropped | — |
+| D-B | `Attempted` flows | Relabel as Benign (authors' guidance, S4); sensitivity run with them dropped | Decided against the recommendation in docs/decisions.md D10 and D24: they stay attacks. E3 has the runs with them dropped and as benign |
 | D-C | DoS Hulk (ineffective attack, S3) | Keep in primary run (S4 keeps the label); ablation without it | — |
 | D-D | Task granularity / tiny classes | Binary + coarse-family multi-class; classes with <30 test flows reported qualitatively; Heartbleed and SQLi used mainly in E3 | Per-class counts after dedup and embargo |
 | D-E | Destination port | Exclude; ablation E6 | — |

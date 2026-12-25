@@ -99,7 +99,7 @@ def test_improved_release_labels_map(raw: str, canonical: str, family: str) -> N
     ],
 )
 def test_attempted_folds_into_base_class(raw: str, canonical: str, family: str) -> None:
-    # D-B: attempted attacks map exactly like their base class.
+    # D10: attempted attacks map exactly like their base class.
     assert map_label(raw) == (canonical, family)
     assert is_attempted(raw) is True
 

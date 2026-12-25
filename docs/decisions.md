@@ -80,10 +80,12 @@ is column [89] with a new `Attempted Category` [90], and 27 distinct label strin
 
 ## D10 — `Attempted` flows folded into their base class (decision D-B resolved)
 The improved release marks tried-but-failed attacks with an ` - Attempted` label
-suffix (~12 k rows, corroborated by `Attempted Category` ≥ 0). Per D-B we fold them
-into the base attack class (`DoS Hulk - Attempted` → DoS-Hulk); they are never their
-own class. `labels.is_attempted()` preserves the flag for anyone who wants to filter
-them. Also: `Botnet` (renamed from `Bot`) → Bot; the new composite `Infiltration -
+suffix (~12 k rows, corroborated by `Attempted Category` ≥ 0). We fold them into the
+base attack class (`DoS Hulk - Attempted` → DoS-Hulk); they are never their own class.
+**This departs from D-B**, which recommended counting them as benign, as the dataset's
+authors do. (This entry first said it followed D-B. It did not. The choice was
+confirmed on 2026-12-25; D24 lists what it means for the results.)
+`labels.is_attempted()` preserves the flag for anyone who wants to filter them. Also: `Botnet` (renamed from `Bot`) → Bot; the new composite `Infiltration -
 Portscan` (71,767 rows) → Infiltration family, to keep the PortScan class pure.
 
 ## D11 — `Dst Port` is a feature; most identifiers are not
@@ -329,22 +331,25 @@ accuracy on other networks.** A new network needs its own labelled data and thre
 Naming: earlier notes called this experiment E3. The methodology's name is E5; its E3
 (leave one attack family out) has not been run.
 
-## D24 — Unseen attacks (E3): alert threshold, and an open question about failed attempts
+## D24 — Unseen attacks (E3): alert threshold, and failed attempts stay attacks
 Leave-one-family-out result (research/dataset_analysis.md): at its default cut-off the detector
-misses 47 to 91 % of a larger attack family it was not trained on, DDoS excepted. With the threshold set for 1 %
-false alarms it catches lookalikes of known attacks dependably, but brute force and port scans only
-under some conditions.
+misses 47 to 91 % of a larger attack family it was not trained on, DDoS excepted. With the threshold
+set for 1 % false alarms it catches lookalikes of known attacks dependably, but brute force and port
+scans only under some conditions.
 
 1. **The alert threshold should be set from benign validation traffic at a chosen false-alarm rate,
    not left at 0.5.** The 0.5 cut-off flags fewer than 1 in 10,000 benign flows and pays for it with
    missed new attacks. The C++ engine still hard-codes 0.5 (`classify` in both models).
 2. **Claims about new attacks must name the family and the threshold.** "Detects unseen attacks" is
    not supported: port-scan recall goes from 96 % to 4 % depending on how failed attempts are labelled.
-3. **Open: should failed attempts count as attacks?** D10 folds them into the attack class and says it
-   follows D-B, but D-B and the dataset's authors both recommend counting them as benign. E3 shows the
-   choice matters for unseen attacks, and 91 % of WebAttack flows are such attempts. It barely matters
-   for known ones: under all three policies the control model catches at least 99.9 % of DDoS, DoS,
-   PortScan, BruteForce and Bot. D10 stays in force until this is decided; changing it means
-   re-running E1, E2 and the exported models. Only the "no payload" kind can be identified from the
-   processed data. The rest would need the raw download again.
+3. **Failed attempts stay labelled as attacks (decided 2026-12-25).** D-B and the dataset's authors
+   recommend benign instead. Nothing has to be re-run, because E1, E2, E3 and the exported models
+   already use this labelling. It hardly affects known attacks: under all three policies the control
+   model catches 99.87 % or more of DDoS, DoS, PortScan, BruteForce and Bot. It does affect how some
+   results should be read:
+   - WebAttack results are mostly about empty connections: 91 % of all WebAttack flows, and 370 of the
+     410 in the test split, carry no attacker payload.
+   - Recall on unseen port scans depends on it (96 % with this labelling, 4 % without).
+   - Papers that follow the authors' relabelling count these flows as benign, so their WebAttack and
+     benign figures are not directly comparable with ours.
 4. **Attack scores are log-odds or vote shares, never rounded probabilities** (see the E5 correction).

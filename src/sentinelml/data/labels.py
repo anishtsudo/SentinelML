@@ -14,9 +14,9 @@ Robustness to the dataset's real quirks:
 * **Case.** Lookup is case-insensitive (the canonical label set has no two
   entries differing only in case), which absorbs "slowloris"/"Slowloris" etc.
 
-``Attempted`` traffic (decision D-B): the improved CNS2022 release marks attacks
+``Attempted`` traffic (decision D10): the improved CNS2022 release marks attacks
 that were tried but did not land with an ``" - Attempted"`` label suffix (and a
-non-negative ``Attempted Category`` column). Per D-B we **fold** these into their
+non-negative ``Attempted Category`` column). We **fold** these into their
 base attack class — ``"DoS Hulk - Attempted"`` maps exactly like ``"DoS Hulk"``
 — so an attempted attack is never its own class. :func:`is_attempted` reports the
 flag for anyone who wants to count or filter them separately.
@@ -88,7 +88,7 @@ def normalize_label(raw: str) -> str:
 
 
 def _strip_attempted(normalized: str) -> tuple[str, bool]:
-    """Split a normalised label into ``(base, was_attempted)`` (D-B fold)."""
+    """Split a normalised label into ``(base, was_attempted)`` (D10 fold)."""
     if normalized.lower().endswith(_ATTEMPTED_MARKER):
         base = normalized[: -len(_ATTEMPTED_MARKER)].rstrip(" -")
         return base, True
@@ -103,7 +103,7 @@ def is_attempted(raw: str) -> bool:
 def map_label(raw: str) -> tuple[str, str]:
     """Return ``(canonical_class, family)`` for a raw label.
 
-    ``" - Attempted"`` variants are folded to their base class (decision D-B).
+    ``" - Attempted"`` variants are folded to their base class (decision D10).
     Raises :class:`LabelError` for anything not in the known label set, with the
     raw string, its normalised and base forms and its byte sequence, so an
     unexpected label (e.g. a new one in the improved release) surfaces loudly.

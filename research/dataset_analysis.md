@@ -470,7 +470,8 @@ E1 full-train. (4) **The macro-F1 ceiling is structural, not model-limited**: He
 in test), so its F1 is 0 for every model and caps macro-F1 at 8/9 ≈ 0.889. The trees at
 0.8736 sit within ~0.015 of that ceiling; computed over the eight *testable* families their
 macro-F1 is ≈ 0.983. The remaining honest gap is Infiltration (14 test instances, recall
-0.79). Caveat: Heartbleed is untestable under this split and should be reported separately;
+0.79). Read the WebAttack row with care: 370 of its 410 test flows are failed attempts that sent
+no payload, which we count as attacks (D24). Caveat: Heartbleed is untestable under this split and should be reported separately;
 and as with E1, these are in-dataset scores — E5 (cross-dataset, below) is the real
 generalisation test.
 
@@ -610,8 +611,9 @@ matter if the model had learned what an attack is:
   host, so this is not fully excluded.
 
 **3. Most of our "web attacks" are empty.** In 1,866 of 2,056 WebAttack flows the attacker sent no
-payload. The dataset's authors label those "Attempted" and recommend treating them as benign. The
-last two rows of the WebAttack column rest on the other 190.
+payload. The dataset's authors label those "Attempted" and recommend treating them as benign. We keep
+them as attacks (D24), so our WebAttack results mostly say whether an empty connection was noticed.
+The last two rows of the WebAttack column rest on the other 190.
 
 **4. Other models.** The random forest agrees with XGBoost at 1 % false alarms (93 to 100 % on the
 six larger families). Logistic regression misses unseen brute force (0 %) and web attacks (0.2 %), but

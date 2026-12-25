@@ -147,8 +147,10 @@ isolation forest trails at 0.59 attack recall.
 **E2 (coarse family):** accuracy stays 0.9998 but macro-F1 drops to **0.8736** for
 both trees — naming the family is genuinely harder. The linear model collapses on
 minority families (Bot 0.02, WebAttack 0.05 recall) where the trees reach 0.98–1.0,
-which is the real argument for tree models. Macro-F1 is capped at 8/9 ≈ 0.889 because
-Heartbleed has zero test support under the D13 split.
+which is the real argument for tree models. (Nine in ten WebAttack flows are failed
+attempts that sent no data. We count those as attacks; the dataset's authors do not.)
+Macro-F1 is capped at 8/9 ≈ 0.889 because Heartbleed has zero test support under the
+D13 split.
 
 Those near-perfect in-dataset scores reflect how separable CICIDS2017 is, not
 real-world accuracy, and E5 shows it.
