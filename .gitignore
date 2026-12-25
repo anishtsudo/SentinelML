@@ -9,6 +9,7 @@ __pycache__/
 
 # --- C++ / CMake ---
 build/
+build*/
 compile_commands.json
 # clangd index
 .cache/

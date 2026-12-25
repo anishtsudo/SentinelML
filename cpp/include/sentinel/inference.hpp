@@ -3,6 +3,7 @@
 #include <span>
 
 #include "sentinel/linear_model.hpp"
+#include "sentinel/thread_pool.hpp"
 
 namespace sentinel::inference {
 
@@ -22,5 +23,12 @@ struct Options {
 // or out.size() != n_rows.
 void score(const LinearModel& model, std::span<const float> batch, std::span<float> out,
            Options opts = {});
+
+// As above, but using a caller-owned persistent ThreadPool instead of spawning
+// threads per call — the steady-state path for repeated scoring (streaming,
+// benchmarking). Parallelism is the pool's size. Same shape requirements and
+// same thread-count-independent result.
+void score(const LinearModel& model, std::span<const float> batch, std::span<float> out,
+           ThreadPool& pool);
 
 }  // namespace sentinel::inference

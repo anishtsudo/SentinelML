@@ -62,4 +62,23 @@ void score(const LinearModel& model, std::span<const float> batch, std::span<flo
     }
 }
 
+void score(const LinearModel& model, std::span<const float> batch, std::span<float> out,
+           ThreadPool& pool) {
+    const std::size_t k = model.n_features();
+    if (k == 0) {
+        throw std::invalid_argument("inference::score: model has no features");
+    }
+    if (batch.size() % k != 0) {
+        throw std::invalid_argument("inference::score: batch is not a whole number of rows");
+    }
+    const std::size_t n = batch.size() / k;
+    if (out.size() != n) {
+        throw std::invalid_argument("inference::score: out.size() != n_rows");
+    }
+    pool.parallel_for(n, [&](std::size_t start, std::size_t stop) {
+        const std::size_t rows = stop - start;
+        model.score_into(batch.subspan(start * k, rows * k), out.subspan(start, rows));
+    });
+}
+
 }  // namespace sentinel::inference

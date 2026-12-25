@@ -29,18 +29,33 @@ PYTHONPATH=src python scripts/bench_python.py \
 
 ## C++ engine — thread scaling (359,977 rows, 100 iters, 10 warmup)
 
+Two dispatch paths are compared: a fresh `std::thread` per call vs a persistent
+`ThreadPool` created once and reused across all timed iterations.
+
+**Persistent pool:**
+
 | threads | median | p90 | p99 | throughput | speedup |
 |--:|--:|--:|--:|--:|--:|
-| 1 | 2.82 ms | 2.94 ms | 3.04 ms | 128 M rows/s | 1.00× |
-| 2 | 1.75 ms | 1.81 ms | 1.87 ms | 205 M rows/s | 1.61× |
-| 4 | 1.62 ms | 1.65 ms | 1.67 ms | 222 M rows/s | 1.74× |
-| 8 | 1.22 ms | 1.27 ms | 1.36 ms | 294 M rows/s | 2.30× |
+| 1 | 2.81 ms | 2.87 ms | 3.56 ms | 128 M rows/s | 1.00× |
+| 2 | 1.71 ms | 1.83 ms | 2.12 ms | 211 M rows/s | 1.65× |
+| 4 | 1.66 ms | 1.73 ms | 1.82 ms | 218 M rows/s | 1.70× |
+| 8 | 1.22 ms | 1.32 ms | 1.47 ms | 295 M rows/s | 2.31× |
 
-Scaling is **sublinear**, for two honest reasons: (1) the whole job is ~1–3 ms, so
-per-call `std::thread` spawn/join overhead is a real fraction of it, and (2) beyond
-4 threads the work spills onto the slower efficiency cores. Both motivate a
-**persistent thread pool** and larger per-batch workloads — a Phase 5 follow-up.
-Latency is tight (p99 within ~8 % of median), so the medians are stable.
+**Spawn per call** (same workload): 127 / 205 / 217 / 270 M rows/s at 1 / 2 / 4 / 8
+threads. The pool is within noise up to 4 threads and **~9 % faster at 8** threads
+(270 → 295 M rows/s), where per-call spawn/join churn is worst.
+
+The pool is a **smaller win than expected — and that is the finding.** This
+workload is **memory-bound, not spawn-bound.** Each pass streams the whole
+359,977 × 83 × 4 B ≈ 120 MB feature matrix; the 8-thread median of 1.22 ms is
+~98 GB/s, close to the M4's memory bandwidth. So a single core already reaches
+~43 GB/s, and adding cores approaches the bandwidth ceiling rather than a
+thread-overhead ceiling — which is why removing spawn/join barely moves the number.
+Scaling past 4 threads is further capped by the 4 P + 6 E core split. (The earlier
+Phase 5 note guessed spawn overhead was the main limiter; the measurement here
+corrects that.) The pool still earns its place for Phase 6 streaming, where many
+small batches would otherwise each pay spawn/join. Latency is tight (p99 within
+~20 % of median).
 
 ## C++ vs the pure-Python reference scorer
 
