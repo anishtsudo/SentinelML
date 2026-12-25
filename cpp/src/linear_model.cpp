@@ -161,4 +161,35 @@ const std::string& LinearModel::classify(std::span<const float> row) const {
     return probability(row) >= 0.5f ? positive_ : negative_;
 }
 
+void LinearModel::score_into(std::span<const float> batch, std::span<float> out) const {
+    const std::size_t k = weights_.size();
+    if (k == 0) {
+        throw std::invalid_argument("LinearModel::score_into: model has no features");
+    }
+    if (batch.size() % k != 0) {
+        throw std::invalid_argument("LinearModel::score_into: batch is not a whole number of rows");
+    }
+    const std::size_t n = batch.size() / k;
+    if (out.size() != n) {
+        throw std::invalid_argument("LinearModel::score_into: out.size() != n_rows");
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::span<const float> row = batch.subspan(i * k, k);
+        out[i] = sigmoid(intercept_ + simd::dot(weights_, row));
+    }
+}
+
+std::vector<float> LinearModel::probabilities(std::span<const float> batch) const {
+    const std::size_t k = weights_.size();
+    if (k == 0) {
+        throw std::invalid_argument("LinearModel::probabilities: model has no features");
+    }
+    if (batch.size() % k != 0) {
+        throw std::invalid_argument("LinearModel::probabilities: batch is not a whole number of rows");
+    }
+    std::vector<float> out(batch.size() / k);
+    score_into(batch, out);
+    return out;
+}
+
 }  // namespace sentinel

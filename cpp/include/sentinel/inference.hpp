@@ -1,0 +1,26 @@
+#pragma once
+
+#include <span>
+
+#include "sentinel/linear_model.hpp"
+
+namespace sentinel::inference {
+
+struct Options {
+    // Worker threads to use. 0 means std::thread::hardware_concurrency()
+    // (falling back to 1). Capped to the row count so tiny batches stay serial.
+    unsigned n_threads = 0;
+};
+
+// Score a row-major batch of shape (n_rows, model.n_features()) into `out`,
+// writing P(positive) per row, parallelised across `opts.n_threads` workers.
+//
+// The result is independent of the thread count: rows are partitioned into
+// disjoint contiguous chunks, each worker scores its own chunk into its own
+// slice of `out`, so there are no shared writes and no locks. Throws
+// std::invalid_argument if `batch` is not a whole number of feature-wide rows
+// or out.size() != n_rows.
+void score(const LinearModel& model, std::span<const float> batch, std::span<float> out,
+           Options opts = {});
+
+}  // namespace sentinel::inference
