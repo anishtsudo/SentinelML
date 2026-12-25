@@ -34,7 +34,7 @@ results/*
 *.pkl
 *.joblib
 *.ubj
-models/
+/models/        # top-level trained-binary output dir (NOT src/sentinelml/models)
 
 # --- Secrets: never commit ---
 .env
