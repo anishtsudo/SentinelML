@@ -35,7 +35,8 @@ add_library(sentinel_core
     src/build_info.cpp
     src/simd.cpp
     src/linear_model.cpp
-    src/inference.cpp)
+    src/inference.cpp
+    src/bench.cpp)
 add_library(sentinel::core ALIAS sentinel_core)
 
 target_include_directories(sentinel_core PUBLIC
@@ -53,6 +54,9 @@ target_link_libraries(sentinel_info PRIVATE sentinel::core)
 
 add_executable(sentinel_score tools/sentinel_score.cpp)
 target_link_libraries(sentinel_score PRIVATE sentinel::core)
+
+add_executable(sentinel_bench tools/sentinel_bench.cpp)
+target_link_libraries(sentinel_bench PRIVATE sentinel::core)
 
 # ---------------------------------------------------------------------------
 # Tests (GoogleTest fetched at a pinned version for reproducibility)
@@ -79,7 +83,8 @@ if(SENTINEL_BUILD_TESTS)
         tests/test_build_info.cpp
         tests/test_simd.cpp
         tests/test_linear_model.cpp
-        tests/test_inference.cpp)
+        tests/test_inference.cpp
+        tests/test_bench.cpp)
     target_link_libraries(sentinel_tests PRIVATE sentinel::core GTest::gtest_main)
     # The linear-model parity test reads committed fixtures from tests/data.
     target_compile_definitions(sentinel_tests PRIVATE
