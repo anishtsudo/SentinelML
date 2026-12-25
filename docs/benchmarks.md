@@ -74,3 +74,33 @@ This compares the project's **install-free** Python path (no NumPy) against the
 vectorised NEON C++ engine, so the gap is the combined win of C++, `-O3`, SIMD and
 threading over an interpreted scalar loop — it is not a comparison against an
 optimised NumPy/scikit-learn scorer, which would be far closer to the C++ number.
+
+## Streaming replay (Phase 6)
+
+`sentinel_stream` replays the test set as a stream of micro-batches ("ticks")
+through a reused thread pool, simulating a live feed. These are **single-pass**
+measurements (no warmup), so they carry more run-to-run variance than
+`sentinel_bench` — a cold first tick can briefly halve throughput. Representative
+warm numbers, 1 thread:
+
+| tick size | throughput | tick latency (median / p99) |
+|--:|--:|--:|
+| 256 rows | ~130 M rows/s | 1.7 µs / 3.3 µs |
+| 1024 rows | ~129 M rows/s | 6.6 µs / 22 µs |
+| 16,384 rows | ~131 M rows/s | 107 µs / 200 µs |
+
+Two honest conclusions:
+
+- **Throughput is flat (~128–131 M rows/s) across tick size and thread count.**
+  Per-tick multithreading does *not* help here — consistent with the memory-bound
+  result above, a single core already nears the bandwidth ceiling, and splitting a
+  small tick across workers only adds pool-dispatch overhead. Multithreading paid
+  off (marginally) only for the one-shot 360k-row batch, not for streaming ticks.
+- **Tick size is the latency knob.** Latency scales with tick size at constant
+  throughput, so for a real-time detector the sweet spot is **small,
+  single-threaded ticks**: a 1024-flow tick is classified in ~7 µs (p99 ~22 µs),
+  trivially real-time. Pacing to a target rate works (50 M rows/s requested →
+  50.0 M measured), with per-tick latency unchanged under the controlled load.
+
+The alert rate the stream reports (~22.75 % predicted `attack` on the test split)
+matches the dataset's real attack fraction, a basic correctness check.

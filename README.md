@@ -20,7 +20,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 | 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — stdlib harness + baselines + from-scratch logistic regression + E1 runner (`sentinelml.models`, `sentinelml.experiments`); **first real E1 result** on CICIDS2017: stdlib LR macro-F1 0.980, attack recall 0.972 (majority floor: recall 0.0) — see [research/dataset_analysis.md](research/dataset_analysis.md); scikit-learn/XGBoost on the full set pending the scientific stack |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | in progress — `.slm` model format + `sentinel::LinearModel` loader scoring via NEON `simd::dot`, batched + multi-threaded inference (`sentinel::inference`, persistent `sentinel::ThreadPool`), parity-tested against the Python reference; `sentinel_score` tool runs a model over a `.f32` file (rigorous benchmarks are Phase 5) |
 | 5 | Benchmarking framework | in progress — `sentinel::bench` (warmup, iterations, latency percentiles) + `sentinel_bench` thread-scaling tool and a Python baseline (`scripts/bench_python.py`); first measured numbers in [docs/benchmarks.md](docs/benchmarks.md) (full 360k-row test set: ~128 M rows/s single-thread, ~294 M at 8 threads; ~400–920× the pure-Python reference) |
-| 6 | Streaming replay prototype | not started |
+| 6 | Streaming replay prototype | in progress — `sentinel::stream` replays flows as micro-batch ticks through a reused pool with per-tick latency + optional rate pacing; `sentinel_stream` tool. Sustained ~130 M rows/s; a 1024-flow tick classified in ~7 µs (p99 ~22 µs) — see [docs/benchmarks.md](docs/benchmarks.md) |
 
 ## Layout
 
