@@ -78,31 +78,52 @@ optimised NumPy/scikit-learn scorer, which would be far closer to the C++ number
 ## XGBoost tree ensemble (2026-12-25)
 
 The E1 detector: 200 trees, max depth 6, trained on all 1,093,627 train rows, served
-from `.stm`. Same test split (359,977 rows). Medians of 12 timed iterations after 2
-warmups; the machine was in normal use rather than idle, so treat differences under
-~5 % as noise.
+from `.stm`. Same test split (359,977 rows). C++ medians of 15 timed iterations after
+2 warmups, XGBoost 12 after 2; the machine was in normal use rather than idle, so
+treat differences under ~5 % as noise.
 
 | threads | C++ engine (pool) | XGBoost `inplace_predict` | C++ vs XGBoost |
 |--:|--:|--:|--:|
-| 1 | 809 ms, 0.44 M rows/s | 379 ms, 0.95 M rows/s | 2.1× slower |
-| 2 | 421 ms, 0.85 M rows/s | 194 ms, 1.86 M rows/s | 2.2× slower |
-| 4 | 218 ms, 1.65 M rows/s | 98 ms, 3.67 M rows/s | 2.2× slower |
-| 8 | 165 ms, 2.19 M rows/s | 76 ms, 4.77 M rows/s | 2.2× slower |
+| 1 | 171 ms, 2.11 M rows/s | 380 ms, 0.95 M rows/s | 2.2× faster |
+| 2 | 87 ms, 4.14 M rows/s | 195 ms, 1.85 M rows/s | 2.2× faster |
+| 4 | 44 ms, 8.21 M rows/s | 100 ms, 3.61 M rows/s | 2.3× faster |
+| 8 | 33 ms, 10.8 M rows/s | 77 ms, 4.70 M rows/s | 2.3× faster |
 
-- **The engine is currently about half as fast as XGBoost's own predictor.** That
-  predictor is optimised C++ too, so it is the bar that matters. Ours is a direct
-  port of the scoring contract: one row at a time, 24-byte nodes, one heap allocation
-  per tree. Compact nodes and scoring rows in blocks are the obvious next candidates,
-  not yet tried.
-- Against the pure-Python reference (0.0148 M rows/s, 2,000-row subset) it is ~30×
-  faster on one thread and ~150× on eight.
-- **The better detector costs ~290× the linear model's single-thread time**
-  (0.44 vs 128 M rows/s).
-- **It scales with cores where the linear model did not** (4.9× vs 2.3× at 8
-  threads), which suggests this workload is limited by compute, not memory bandwidth.
-- Streaming, 1,024-flow ticks, single pass: median / p99 tick latency 2.61 / 2.84 ms
-  on 1 thread, 0.71 / 0.76 ms on 4, 0.58 / 0.62 ms on 8. Unlike the linear model,
-  threads do help here, because each tick now holds enough work to split.
+- XGBoost's predictor is optimised C++ too, so it is the bar that matters. This is one
+  model on one machine: shallow trees (depth 6, 7,672 nodes in total) that fit in L1.
+  Deep or lopsided trees would gain less, because all 16 rows step to the full depth.
+- Against the pure-Python reference (0.0147 M rows/s, 2,000-row subset): ~140× on one
+  thread, ~740× on eight.
+- The better detector costs ~60× the linear model's single-thread time (2.1 vs 125 M
+  rows/s).
+- It scales with cores where the linear model did not (5.1× vs 2.3× at 8 threads),
+  which suggests this workload is limited by compute, not memory bandwidth.
+- Streaming, 1,024-flow ticks, single pass, median / p99 tick latency: 484 / 498 µs on
+  1 thread, 261 / 271 on 2, 138 / 148 on 4, 130 / 161 on 8. Four threads is the sweet
+  spot: eight barely lower the median and worsen the tail.
+
+### What made it faster
+
+The first version (row by row, 24-byte nodes, one allocation per tree) took 809 ms on
+one thread, 2.1× slower than XGBoost. Changes were tried one at a time in a scratch
+benchmark (1 thread, median of 7), each verified bit-identical to the original:
+
+| variant | median | vs original |
+|---|--:|--:|
+| original | 773 ms | 1.0× |
+| 16-byte nodes, siblings adjacent, one array | 587 ms | 1.3× |
+| + rows in blocks of 64 | 847 ms | 0.9× |
+| + 8 rows in lockstep, no branches | 281 ms | 2.8× |
+| + missing-value check once per block | 220 ms | 3.5× |
+| **+ 16 rows in lockstep (adopted)** | **179 ms** | **4.3×** |
+| 32 rows in lockstep | 210 ms | 3.7× |
+| 16 rows, 8-byte nodes | 187 ms | 4.1× |
+| 16 rows, blocks of 256 / 16 | 176 / 184 ms | 4.4× / 4.2× |
+
+Blocking alone made things *worse*, and packing nodes tighter did not help, so cache
+misses were not the problem. The gain came from walking many rows at once without
+branches, which points to branch mispredictions and serial dependent loads as the
+bottleneck (inferred from these timings, not measured with hardware counters).
 
 Reproduce:
 
@@ -111,7 +132,7 @@ D=data/processed/cicids2017_improved; M=models/cicids2017_e1_xgboost
 PYTHONPATH=src python scripts/export_e1_xgboost.py $D $M.stm
 ./build/release/cpp/sentinel_score $M.stm $D/test.f32 8 results/cpp_probs.f32
 PYTHONPATH=src python scripts/check_tree_parity.py $D $M.ubj results/cpp_probs.f32
-./build/release/cpp/sentinel_bench $M.stm $D/test.f32 1,2,4,8 12 2
+./build/release/cpp/sentinel_bench $M.stm $D/test.f32 1,2,4,8 15 2
 PYTHONPATH=src python scripts/bench_xgboost.py $D $M.ubj --iters 12
 ./build/release/cpp/sentinel_stream $M.stm $D/test.f32 1024 4
 ```

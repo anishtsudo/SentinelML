@@ -1,11 +1,14 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -58,6 +61,79 @@ std::vector<Probe> load_probes(const fs::path& path) {
         probes.push_back(std::move(p));
     }
     return probes;
+}
+
+struct RawNode {
+    std::int32_t feature;  // -1 for a leaf
+    float threshold;
+    std::uint32_t left;
+    std::uint32_t right;
+    std::uint32_t default_left;
+    float leaf_value;
+};
+using RawTree = std::vector<RawNode>;
+
+template <class T>
+void put(std::vector<std::byte>& bytes, const T& value) {
+    const auto raw = std::as_bytes(std::span(&value, 1));
+    bytes.insert(bytes.end(), raw.begin(), raw.end());
+}
+
+// Build a .stm image by hand, so tests can use shapes XGBoost would not write.
+std::vector<std::byte> stm_image(std::uint32_t n_features, float base_margin,
+                                 const std::vector<RawTree>& trees) {
+    std::vector<std::byte> bytes;
+    for (const char c : {'S', 'T', 'M', '1'}) {
+        put(bytes, c);
+    }
+    put(bytes, std::uint32_t{1});  // version
+    put(bytes, std::uint32_t{1});  // kind
+    put(bytes, n_features);
+    put(bytes, static_cast<std::uint32_t>(trees.size()));
+    put(bytes, base_margin);
+    for (const RawTree& tree : trees) {
+        put(bytes, static_cast<std::uint32_t>(tree.size()));
+        for (const RawNode& nd : tree) {
+            put(bytes, nd);  // six packed 4-byte fields, same as the file layout
+        }
+    }
+    for (const char label : {'n', 'p'}) {
+        put(bytes, std::uint32_t{1});
+        put(bytes, label);
+    }
+    return bytes;
+}
+
+constexpr RawNode leaf(float value) { return {-1, 0.0f, 0, 0, 0, value}; }
+
+// Random tree, children appended depth-first; leaves end up at mixed depths.
+std::uint32_t grow(RawTree& tree, std::mt19937& rng, std::uint32_t k, int max_depth) {
+    const auto self = static_cast<std::uint32_t>(tree.size());
+    std::uniform_real_distribution<float> value(-1.0f, 1.0f);
+    tree.push_back(leaf(value(rng)));
+    if (max_depth > 0 && rng() % 5 != 0) {
+        const auto feature = static_cast<std::int32_t>(rng() % k);
+        const float threshold = value(rng);
+        const std::uint32_t default_left = rng() % 2;
+        const std::uint32_t left = grow(tree, rng, k, max_depth - 1);
+        const std::uint32_t right = grow(tree, rng, k, max_depth - 1);
+        tree[self] = {feature, threshold, left, right, default_left, 0.0f};
+    }
+    return self;
+}
+
+// The scoring contract, written out plainly and independently of the library.
+float contract_margin(const std::vector<RawTree>& trees, float margin, std::span<const float> row) {
+    for (const RawTree& tree : trees) {
+        const RawNode* nd = &tree[0];
+        while (nd->feature >= 0) {
+            const float x = row[static_cast<std::size_t>(nd->feature)];
+            const bool left = std::isfinite(x) ? x < nd->threshold : nd->default_left != 0;
+            nd = &tree[left ? nd->left : nd->right];
+        }
+        margin += nd->leaf_value;
+    }
+    return margin;
 }
 
 }  // namespace
@@ -115,36 +191,11 @@ TEST(TreeModel, RejectsFeatureCountMismatch) {
     EXPECT_THROW((void)model.probability(wrong), std::invalid_argument);
 }
 
-// Hand-written .stm image: one stump on feature 0 at threshold 1, whose missing
-// values go LEFT. +inf compares >= threshold, so a scorer that only checked for
-// NaN would send it right; training treats inf as missing, so it must go left.
+// +inf compares >= threshold, so a scorer that only checked for NaN would send it
+// right; training treats inf as missing, so here it must go left.
 TEST(TreeModel, InfinityTakesTheMissingDirection) {
-    std::vector<std::byte> bytes;
-    const auto put = [&bytes](const auto& v) {
-        const auto raw = std::as_bytes(std::span(&v, 1));
-        bytes.insert(bytes.end(), raw.begin(), raw.end());
-    };
-    const auto node = [&put](std::int32_t f, float t, std::uint32_t l, std::uint32_t r,
-                             std::uint32_t missing_left, float leaf) {
-        put(f), put(t), put(l), put(r), put(missing_left), put(leaf);
-    };
-    for (const char c : {'S', 'T', 'M', '1'}) {
-        put(c);
-    }
-    put(std::uint32_t{1});  // version
-    put(std::uint32_t{1});  // kind
-    put(std::uint32_t{1});  // n_features
-    put(std::uint32_t{1});  // n_trees
-    put(0.0f);              // base_margin
-    put(std::uint32_t{3});  // nodes
-    node(0, 1.0f, 1, 2, 1, 0.0f);
-    node(-1, 0.0f, 0, 0, 0, -2.0f);
-    node(-1, 0.0f, 0, 0, 0, 3.0f);
-    for (const char label : {'n', 'p'}) {
-        put(std::uint32_t{1});
-        put(label);
-    }
-    const auto model = sentinel::TreeModel::parse(bytes);
+    const RawTree stump{{0, 1.0f, 1, 2, 1, 0.0f}, leaf(-2.0f), leaf(3.0f)};
+    const auto model = sentinel::TreeModel::parse(stm_image(1, 0.0f, {stump}));
     const auto margin = [&model](float x) { return model.margin(std::span(&x, 1)); };
     constexpr float inf = std::numeric_limits<float>::infinity();
     EXPECT_FLOAT_EQ(margin(0.5f), -2.0f);
@@ -152,4 +203,62 @@ TEST(TreeModel, InfinityTakesTheMissingDirection) {
     EXPECT_FLOAT_EQ(margin(std::numeric_limits<float>::quiet_NaN()), -2.0f);
     EXPECT_FLOAT_EQ(margin(inf), -2.0f);
     EXPECT_FLOAT_EQ(margin(-inf), -2.0f);
+}
+
+// The lockstep batch path, the single-row path and the written contract must agree
+// exactly, for batch sizes around the lane (16) and block (64) boundaries, with
+// and without missing values.
+TEST(TreeModel, BatchMatchesContractExactlyOnRandomForests) {
+    constexpr std::uint32_t k = 7;
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<float> value(-1.2f, 1.2f);
+    const std::array<float, 3> missing{std::numeric_limits<float>::quiet_NaN(),
+                                       std::numeric_limits<float>::infinity(),
+                                       -std::numeric_limits<float>::infinity()};
+    for (const int max_depth : {0, 1, 4, 9}) {
+        std::vector<RawTree> trees(20);
+        for (RawTree& tree : trees) {
+            grow(tree, rng, k, max_depth);
+        }
+        const auto model = sentinel::TreeModel::parse(stm_image(k, 0.25f, trees));
+        ASSERT_EQ(model.n_trees(), trees.size());
+        for (const bool with_missing : {false, true}) {
+            for (const std::size_t n : {1u, 15u, 16u, 17u, 63u, 64u, 65u, 200u}) {
+                std::vector<float> batch(n * k);
+                for (float& x : batch) {
+                    x = with_missing && rng() % 10 == 0 ? missing[rng() % 3] : value(rng);
+                }
+                const std::vector<float> out = model.probabilities(batch);
+                for (std::size_t r = 0; r < n; ++r) {
+                    const auto row = std::span<const float>(batch).subspan(r * k, k);
+                    ASSERT_EQ(model.margin(row), contract_margin(trees, 0.25f, row))
+                        << "depth " << max_depth << " n " << n << " row " << r;
+                    ASSERT_EQ(out[r], model.probability(row))
+                        << "depth " << max_depth << " n " << n << " row " << r;
+                }
+            }
+        }
+    }
+}
+
+TEST(TreeModel, RejectsNodeGraphsThatAreNotTrees) {
+    const auto parse = [](const RawTree& tree) {
+        (void)sentinel::TreeModel::parse(stm_image(2, 0.0f, {tree}));
+    };
+    EXPECT_NO_THROW(parse({{0, 0.0f, 1, 2, 0, 0.0f}, leaf(1), leaf(2)}));
+    // Child points back at the root; both links share a child; self-loop.
+    EXPECT_THROW(parse({{0, 0.0f, 1, 2, 0, 0.0f}, {1, 0.0f, 0, 2, 0, 0.0f}, leaf(2)}),
+                 std::runtime_error);
+    EXPECT_THROW(parse({{0, 0.0f, 1, 1, 0, 0.0f}, leaf(1)}), std::runtime_error);
+    EXPECT_THROW(parse({{0, 0.0f, 0, 1, 0, 0.0f}, leaf(1)}), std::runtime_error);
+    // Child index and feature index out of range.
+    EXPECT_THROW(parse({{0, 0.0f, 1, 9, 0, 0.0f}, leaf(1)}), std::runtime_error);
+    EXPECT_THROW(parse({{2, 0.0f, 1, 2, 0, 0.0f}, leaf(1), leaf(2)}), std::runtime_error);
+}
+
+TEST(TreeModel, RejectsAbsurdNodeCountWithoutAllocating) {
+    auto bytes = stm_image(1, 0.0f, {{leaf(1.0f)}});
+    const std::uint32_t huge = 0xFFFFFFFFu;
+    std::memcpy(bytes.data() + 24, &huge, 4);  // the first tree's node_count
+    EXPECT_THROW((void)sentinel::TreeModel::parse(bytes), std::runtime_error);
 }

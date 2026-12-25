@@ -26,17 +26,8 @@ namespace sentinel {
 // raw rows containing inf must take the default direction here too.
 class TreeModel {
 public:
-    struct Node {
-        std::int32_t feature;      // feature index, or -1 for a leaf
-        float threshold;           // split threshold (leaf: unused)
-        std::uint32_t left;        // child for x < threshold (leaf: unused)
-        std::uint32_t right;       // child for x >= threshold (leaf: unused)
-        bool default_left;         // missing goes left when set (leaf: unused)
-        float leaf_value;          // leaf output (internal: unused)
-
-        [[nodiscard]] bool is_leaf() const noexcept { return feature < 0; }
-    };
-
+    // Both throw std::runtime_error on malformed input, including node graphs that
+    // are not trees, so scoring never needs to guard against bad indices or cycles.
     [[nodiscard]] static TreeModel load(const std::filesystem::path& path);
     [[nodiscard]] static TreeModel parse(std::span<const std::byte> bytes);
 
@@ -59,15 +50,40 @@ public:
     // Score a row-major batch of shape (n_rows, n_features()) into `out`,
     // writing P(positive) per row. Allocation-free (same contract as
     // LinearModel::score_into) so a parallel driver can split it across workers.
+    // Bit-identical to calling probability() per row, but walks 16 rows through
+    // each tree in lockstep, which is ~4x faster (docs/benchmarks.md).
     void score_into(std::span<const float> batch, std::span<float> out) const;
 
     // Convenience wrapper over score_into that allocates the result vector.
     [[nodiscard]] std::vector<float> probabilities(std::span<const float> batch) const;
 
 private:
+    // In-memory node, 16 bytes. Trees are re-laid breadth-first with siblings
+    // adjacent, so one index names both children: next = left + (goes right).
+    // A leaf points at itself with threshold +inf and missing-goes-left, so taking
+    // a step from a leaf stays put. That lets rows that reach a leaf early keep
+    // stepping harmlessly while others descend, with no branch to mispredict.
+    struct Node {
+        float threshold;
+        std::uint32_t left;             // index into nodes_ (leaf: its own index)
+        std::uint32_t feature_default;  // feature | (missing goes left) << 31
+        float leaf_value;               // internal nodes: 0
+    };
+    struct Tree {
+        std::uint32_t root;   // index into nodes_
+        std::uint32_t depth;  // edges on the longest root-to-leaf path
+    };
+
+    template <bool kHasMissing>
+    [[nodiscard]] std::uint32_t step(std::uint32_t node, const float* row) const noexcept;
+    [[nodiscard]] float walk(const Tree& tree, const float* row) const noexcept;
+    template <bool kHasMissing>
+    void add_block_margins(const float* rows, std::span<float> margins) const noexcept;
+
     std::size_t n_features_ = 0;
     float base_margin_ = 0.0f;
-    std::vector<std::vector<Node>> trees_;
+    std::vector<Node> nodes_;  // every tree, back to back
+    std::vector<Tree> trees_;
     std::string negative_;
     std::string positive_;
 };

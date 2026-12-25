@@ -1,11 +1,16 @@
 #include "sentinel/tree_model.hpp"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <ios>
+#include <iterator>
+#include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace sentinel {
 
@@ -65,9 +70,11 @@ public:
         return out;
     }
 
+    [[nodiscard]] std::size_t remaining() const noexcept { return data_.size() - pos_; }
+
 private:
     void require(std::size_t n) const {
-        if (pos_ + n > data_.size()) {
+        if (n > remaining()) {
             throw std::runtime_error(".stm: unexpected end of data (truncated file)");
         }
     }
@@ -86,6 +93,35 @@ private:
 
 constexpr std::uint32_t kFormatVersion = 1;
 constexpr std::uint32_t kKindGbdtBinary = 1;
+
+// One node as stored in the file.
+struct FileNode {
+    std::int32_t feature;  // -1 for a leaf
+    float threshold;
+    std::uint32_t left;
+    std::uint32_t right;
+    bool default_left;
+    float leaf_value;
+};
+constexpr std::size_t kFileNodeBytes = 24;
+
+constexpr std::uint32_t kDefaultLeftBit = 0x80000000u;
+
+// Rows walked in lockstep, and rows per block. Both measured on the E1 model:
+// 8 and 32 lanes are slower than 16, and block size barely matters.
+constexpr std::size_t kLanes = 16;
+constexpr std::size_t kBlockRows = 64;
+
+// True if every value is finite. Tests exponent bits with a plain OR reduction, so
+// it vectorises; deciding once per block keeps the check out of the tree walk.
+[[nodiscard]] bool all_finite(std::span<const float> values) noexcept {
+    std::uint32_t bad = 0;
+    for (const float v : values) {
+        const auto bits = std::bit_cast<std::uint32_t>(v);
+        bad |= static_cast<std::uint32_t>((bits & 0x7F800000u) == 0x7F800000u);
+    }
+    return bad == 0;
+}
 
 }  // namespace
 
@@ -107,38 +143,72 @@ TreeModel TreeModel::parse(std::span<const std::byte> bytes) {
     const std::uint32_t n_trees = cur.u32();
     model.base_margin_ = cur.f32();
 
-    model.trees_.reserve(n_trees);
+    std::vector<FileNode> file_nodes;
+    std::vector<std::uint32_t> order;  // file index of each node, breadth-first
+    std::vector<std::uint32_t> depth;  // depth of each entry in `order`
+    std::vector<char> seen;
     for (std::uint32_t t = 0; t < n_trees; ++t) {
         const std::uint32_t count = cur.u32();
         if (count == 0) {
             throw std::runtime_error(".stm: tree with zero nodes");
         }
-        std::vector<Node> nodes;
-        nodes.reserve(count);
+        // Check before allocating, so a corrupt count cannot ask for gigabytes.
+        if (count > cur.remaining() / kFileNodeBytes) {
+            throw std::runtime_error(".stm: unexpected end of data (truncated file)");
+        }
+        file_nodes.clear();
         for (std::uint32_t i = 0; i < count; ++i) {
-            Node nd{};
+            FileNode nd{};
             nd.feature = cur.i32();
             nd.threshold = cur.f32();
             nd.left = cur.u32();
             nd.right = cur.u32();
             nd.default_left = cur.u32() != 0;
             nd.leaf_value = cur.f32();
-            nodes.push_back(nd);
+            file_nodes.push_back(nd);
         }
-        // Validate: internal nodes reference in-range features and children, so
-        // traversal cannot read out of bounds on a malformed file.
-        for (const Node& nd : nodes) {
-            if (nd.is_leaf()) {
+
+        const std::size_t root = model.nodes_.size();
+        if (root + count > std::numeric_limits<std::uint32_t>::max()) {
+            throw std::runtime_error(".stm: too many nodes");
+        }
+
+        // Lay the tree out breadth-first, appending both children of a node
+        // together so siblings are adjacent. Visiting any node twice means the
+        // links form a cycle or share a subtree; nodes never reached are dropped.
+        order.assign(1, 0);
+        depth.assign(1, 0);
+        seen.assign(count, 0);
+        seen[0] = 1;
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            const FileNode& nd = file_nodes[order[i]];
+            const auto self = static_cast<std::uint32_t>(root + i);
+            if (nd.feature < 0) {
+                model.nodes_.push_back(
+                    {std::numeric_limits<float>::infinity(), self, kDefaultLeftBit, nd.leaf_value});
                 continue;
             }
-            if (static_cast<std::size_t>(nd.feature) >= model.n_features_) {
+            const auto feature = static_cast<std::uint32_t>(nd.feature);
+            if (feature >= model.n_features_) {
                 throw std::runtime_error(".stm: node feature index out of range");
             }
-            if (nd.left >= count || nd.right >= count) {
-                throw std::runtime_error(".stm: node child index out of range");
+            model.nodes_.push_back({nd.threshold, static_cast<std::uint32_t>(root + order.size()),
+                                    feature | (nd.default_left ? kDefaultLeftBit : 0u), 0.0f});
+            const std::uint32_t child_depth = depth[i] + 1;
+            for (const std::uint32_t child : {nd.left, nd.right}) {
+                if (child >= count) {
+                    throw std::runtime_error(".stm: node child index out of range");
+                }
+                if (seen[child] != 0) {
+                    throw std::runtime_error(".stm: node links do not form a tree");
+                }
+                seen[child] = 1;
+                order.push_back(child);
+                depth.push_back(child_depth);
             }
         }
-        model.trees_.push_back(std::move(nodes));
+        // Breadth-first order puts a deepest node last.
+        model.trees_.push_back({static_cast<std::uint32_t>(root), depth.back()});
     }
 
     model.negative_ = cur.str();
@@ -156,33 +226,62 @@ TreeModel TreeModel::load(const std::filesystem::path& path) {
     return parse(std::as_bytes(std::span<const char>(raw.data(), raw.size())));
 }
 
+// One step down from `node`; a no-op at a leaf. Written without branches: which way
+// a split goes is close to unpredictable, and mispredictions dominated the old walk.
+template <bool kHasMissing>
+std::uint32_t TreeModel::step(std::uint32_t node, const float* row) const noexcept {
+    const Node& nd = nodes_[node];
+    const float x = row[nd.feature_default & ~kDefaultLeftBit];
+    bool right = !(x < nd.threshold);
+    if constexpr (kHasMissing) {
+        right = std::isfinite(x) ? right : (nd.feature_default & kDefaultLeftBit) == 0;
+    }
+    return nd.left + static_cast<std::uint32_t>(right);
+}
+
+// Single-row walk, stopping as soon as it reaches a leaf.
+float TreeModel::walk(const Tree& tree, const float* row) const noexcept {
+    std::uint32_t node = tree.root;
+    while (nodes_[node].left != node) {
+        node = step<true>(node, row);
+    }
+    return nodes_[node].leaf_value;
+}
+
+// Add every tree's leaf value to each row's margin. Trees are visited in file order
+// for every row, so the float sums match the single-row path exactly.
+template <bool kHasMissing>
+void TreeModel::add_block_margins(const float* rows, std::span<float> margins) const noexcept {
+    const std::size_t k = n_features_;
+    const std::size_t n = margins.size();
+    for (const Tree& tree : trees_) {
+        std::size_t r = 0;
+        for (; r + kLanes <= n; r += kLanes) {
+            const float* lane_rows = rows + r * k;
+            std::array<std::uint32_t, kLanes> node;
+            node.fill(tree.root);
+            for (std::uint32_t d = 0; d < tree.depth; ++d) {
+                for (std::size_t lane = 0; lane < kLanes; ++lane) {
+                    node[lane] = step<kHasMissing>(node[lane], lane_rows + lane * k);
+                }
+            }
+            for (std::size_t lane = 0; lane < kLanes; ++lane) {
+                margins[r + lane] += nodes_[node[lane]].leaf_value;
+            }
+        }
+        for (; r < n; ++r) {
+            margins[r] += walk(tree, rows + r * k);
+        }
+    }
+}
+
 float TreeModel::margin(std::span<const float> row) const {
     if (row.size() != n_features_) {
         throw std::invalid_argument("TreeModel::margin: feature count mismatch");
     }
     float margin = base_margin_;
-    for (const std::vector<Node>& tree : trees_) {
-        std::uint32_t i = 0;
-        // Bounded by the node count: children were validated in-range at parse,
-        // and each step moves to a distinct node, so this cannot loop forever.
-        for (std::size_t steps = 0; steps <= tree.size(); ++steps) {
-            const Node& nd = tree[i];
-            if (nd.is_leaf()) {
-                margin += nd.leaf_value;
-                break;
-            }
-            const float x = row[static_cast<std::size_t>(nd.feature)];
-            if (!std::isfinite(x)) {
-                i = nd.default_left ? nd.left : nd.right;
-            } else if (x < nd.threshold) {
-                i = nd.left;
-            } else {
-                i = nd.right;
-            }
-            if (steps == tree.size()) {
-                throw std::runtime_error(".stm: tree traversal did not reach a leaf");
-            }
-        }
+    for (const Tree& tree : trees_) {
+        margin += walk(tree, row.data());
     }
     return margin;
 }
@@ -206,8 +305,19 @@ void TreeModel::score_into(std::span<const float> batch, std::span<float> out) c
     if (out.size() != n) {
         throw std::invalid_argument("TreeModel::score_into: out.size() != n_rows");
     }
-    for (std::size_t r = 0; r < n; ++r) {
-        out[r] = probability(batch.subspan(r * n_features_, n_features_));
+    for (std::size_t start = 0; start < n; start += kBlockRows) {
+        const std::size_t rows = std::min(kBlockRows, n - start);
+        const std::span<const float> block = batch.subspan(start * n_features_, rows * n_features_);
+        const std::span<float> margins = out.subspan(start, rows);
+        std::fill(margins.begin(), margins.end(), base_margin_);
+        if (all_finite(block)) {
+            add_block_margins<false>(block.data(), margins);
+        } else {
+            add_block_margins<true>(block.data(), margins);
+        }
+        for (float& value : margins) {
+            value = sigmoid(value);
+        }
     }
 }
 

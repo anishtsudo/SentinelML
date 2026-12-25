@@ -291,4 +291,21 @@ recomputed from C++ output match D18 (macro-F1 0.9998).
 
 Speed: about 2x **slower** than XGBoost's own predictor at every thread count
 (docs/benchmarks.md). The scorer is a straightforward port, so node layout and row
-blocking are the next step for Phase 4.
+blocking are the next step for Phase 4. (Done in D22, which made it 2.2x faster.)
+
+## D22 — Lockstep, branch-free tree scoring
+`TreeModel::score_into` now walks 16 rows through each tree together, always to the
+tree's full depth, with no data-dependent branches. Trees are re-laid at load time:
+breadth-first, siblings adjacent, 16-byte nodes in one array. A leaf points to itself, so
+rows that arrive early keep stepping without effect. Missing values are checked once per
+64-row block, so finite blocks skip the test inside the walk. The `.stm` file format is
+unchanged.
+
+Result: 809 -> 171 ms on one thread, from 2.1x slower than XGBoost's own predictor to 2.2x
+faster (docs/benchmarks.md, including the variants that did not help). Output is
+byte-for-byte identical to the previous scorer on the full test split, because trees are
+summed in the same order; the tests hold the batch path to exact equality with a plain
+written-out version of the scoring contract.
+
+The loader now validates tree structure (rejecting cycles, shared children and impossible
+node counts), so scoring needs no guards.
