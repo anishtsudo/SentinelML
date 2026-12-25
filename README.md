@@ -17,7 +17,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
 | 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest, materialize; 131 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed float32 materialization ready |
-| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | foundation started — stdlib eval harness (`metrics`), fit/predict interface + baselines, materialised-output loader (`sentinelml.models`, 23 tests); scikit-learn/XGBoost models pending the scientific stack |
+| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — stdlib eval harness (`metrics`), fit/predict interface + baselines, materialised-output loader, from-scratch binary logistic regression, and the E1 benign-vs-attack experiment runner (`sentinelml.models` + `sentinelml.experiments`); scikit-learn/XGBoost models pending the scientific stack |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | not started |
 | 5 | Benchmarking framework | not started |
 | 6 | Streaming replay prototype | not started |
@@ -90,6 +90,30 @@ is bounded (per-row columns live in `array` buffers; the full 2.1M-row run peake
 strategy are all injectable via `IngestConfig`. See the measured
 [real-data findings](research/dataset_analysis.md) and decisions D9–D13 in
 [docs/decisions.md](docs/decisions.md).
+
+## Phase 3 models & experiments (stdlib-only so far)
+
+The model layer mirrors the pipeline: standard-library only, tested on synthetic
+fixtures, every model behind one scikit-learn-shaped `fit` / `predict` interface
+so the later scikit-learn / XGBoost models drop into the same harness.
+
+- `sentinelml.models.metrics` — confusion matrix + per-class precision/recall/F1
+  with macro & weighted averages (the fixed evaluation protocol)
+- `sentinelml.models.baseline` — `MostFrequentClassifier` (accuracy floor) and
+  `ConstantClassifier` (recall-1 reference)
+- `sentinelml.models.linear` — from-scratch binary logistic regression:
+  standardises from train stats, full-batch gradient descent, deterministic
+- `sentinelml.models.dataset` — loads the stage-3 `.f32` / `.labels` / manifest
+  back into arrays, with `to_binary` for the benign-vs-attack task
+- `sentinelml.experiments.e1` — **E1** runner: fits the panel on train and scores
+  it on an eval split, reporting macro-F1 and attack recall (not just accuracy)
+
+```bash
+# run E1 on a materialised split directory (--max-train-rows keeps pure-Python
+# gradient descent tractable until the scientific stack lands)
+PYTHONPATH=src python -m sentinelml.experiments.e1 <out_dir> \
+    --max-train-rows 50000 --iters 300 --json results/e1.json
+```
 
 ## C++ builds
 
