@@ -39,3 +39,11 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "NPY"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Frozen dataclasses are immutable, so using them as argument defaults is safe
+# (ruff only auto-detects this for same-module definitions, not imported ones).
+extend-immutable-calls = [
+    "sentinelml.data.ingest.IngestConfig",
+    "sentinelml.data.split.SplitConfig",
+]

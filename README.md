@@ -16,7 +16,7 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 | Phase | Component | State |
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
-| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest; 123 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed/materialized output still to come |
+| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest, materialize; 131 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed float32 materialization ready |
 | 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | not started |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | not started |
 | 5 | Benchmarking framework | not started |
@@ -56,35 +56,40 @@ scripts/verify_env.sh
 > numpy/pandas/pyarrow/scikit-learn/xgboost) is deferred until modelling starts, to
 > avoid the download/disk cost. See [docs/decisions.md](docs/decisions.md) D8.
 
-## Data pipeline (stages 1–2, stdlib-only)
+## Data pipeline (stages 1–3, stdlib-only)
 
 The whole pipeline is **standard-library only** — no third-party packages, no
 dataset — so it runs on any CPython ≥ 3.11 with nothing installed:
 
 - `profile.py` — streaming read-only CSV profiler (§3.2)
-- `labels.py` — raw-label → canonical class + family mapping (§3.8)
+- `labels.py` — raw-label → canonical class + family mapping, with `- Attempted`
+  folded into the base class (§3.8)
 - `dedup.py` — duplicate policy: keep earliest exact duplicate, drop conflicting
   groups (§3.7)
-- `split.py` — temporally-blocked train/val/test split with embargo (§3.1)
+- `split.py` — hybrid split: temporal block + embargo for Benign, group-aware
+  stratified (whole connections held out) for one-shot attacks (§3.1, D13)
 - `ingest.py` — composes the above into one **streaming** pass that reads rows
   straight out of a `.zip` (never extracted), a directory, or a single CSV, and
-  writes compact JSON artifacts (summary + dropped-row manifest)
+  writes compact JSON artifacts (summary + optional dropped-row manifest)
+- `materialize.py` — second streaming pass that writes the kept, split-assigned
+  flows as per-split little-endian `float32` matrices + labels + a JSON manifest,
+  ready for Phase 3 (`numpy.fromfile(..., dtype="<f4")`), no pandas needed
 
 ```bash
 # tests use tiny synthetic CSV/zip fixtures; no real data needed
-PYTHONPATH=src python -m pytest \
-  tests/python/test_profile.py tests/python/test_labels.py \
-  tests/python/test_split.py tests/python/test_dedup.py tests/python/test_ingest.py
+PYTHONPATH=src python -m pytest tests/python/ --ignore=tests/python/test_environment.py
 
 # profile CSVs once a dataset is present (writes results/profile_<version>.json)
 PYTHONPATH=src python -m sentinelml.data.profile data/raw/<version> --version <version>
 ```
 
-Ingest is designed to run on the corrected CICIDS2017 CSV zip in place: it
+The pipeline is designed to run on the corrected CICIDS2017 CSV zip in place: it
 streams members out of the archive, so peak disk is the zip itself and peak RAM
-is bounded (per-row columns live in `array` buffers). Column selection,
-timestamp parsing and the episode key are injectable via `IngestConfig`, pending
-the real header (`[VERIFY]` items in [research/](research/)).
+is bounded (per-row columns live in `array` buffers; the full 2.1M-row run peaked
+~1.15 GB). Feature/label/timestamp/group columns, the episode key and the split
+strategy are all injectable via `IngestConfig`. See the measured
+[real-data findings](research/dataset_analysis.md) and decisions D9–D13 in
+[docs/decisions.md](docs/decisions.md).
 
 ## C++ builds
 
