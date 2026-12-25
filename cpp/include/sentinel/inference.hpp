@@ -3,7 +3,9 @@
 #include <span>
 
 #include "sentinel/linear_model.hpp"
+#include "sentinel/scorer.hpp"
 #include "sentinel/thread_pool.hpp"
+#include "sentinel/tree_model.hpp"
 
 namespace sentinel::inference {
 
@@ -21,14 +23,25 @@ struct Options {
 // slice of `out`, so there are no shared writes and no locks. Throws
 // std::invalid_argument if `batch` is not a whole number of feature-wide rows
 // or out.size() != n_rows.
-void score(const LinearModel& model, std::span<const float> batch, std::span<float> out,
+//
+// Defined in inference.cpp and instantiated there for LinearModel and TreeModel.
+template <BatchScorer Model>
+void score(const Model& model, std::span<const float> batch, std::span<float> out,
            Options opts = {});
 
 // As above, but using a caller-owned persistent ThreadPool instead of spawning
 // threads per call — the steady-state path for repeated scoring (streaming,
 // benchmarking). Parallelism is the pool's size. Same shape requirements and
 // same thread-count-independent result.
-void score(const LinearModel& model, std::span<const float> batch, std::span<float> out,
+template <BatchScorer Model>
+void score(const Model& model, std::span<const float> batch, std::span<float> out,
            ThreadPool& pool);
+
+extern template void score(const LinearModel&, std::span<const float>, std::span<float>, Options);
+extern template void score(const TreeModel&, std::span<const float>, std::span<float>, Options);
+extern template void score(const LinearModel&, std::span<const float>, std::span<float>,
+                           ThreadPool&);
+extern template void score(const TreeModel&, std::span<const float>, std::span<float>,
+                           ThreadPool&);
 
 }  // namespace sentinel::inference

@@ -412,8 +412,8 @@ full set.
 | isolation_forest | 0.8525 | 0.7751 | 0.5881 | 0.7094 |
 
 Full-set vs 2 %-sample findings. (1) **The tree models improve with more data** — random
-forest 0.9972 → 0.9997 macro-F1, XGBoost 0.9989 → 0.9998 — and are now **statistically tied
-and near-perfect** (XGBoost edges macro-F1/recall by ~1e-4; random forest edges precision).
+forest 0.9972 → 0.9997 macro-F1, XGBoost 0.9989 → 0.9998 — and are now **nearly equal
+(one run each, not tested statistically) and near-perfect** (XGBoost edges macro-F1/recall by ~1e-4; random forest edges precision).
 Either is a fine C++-engine target; XGBoost stays the pick on a hair. (2) The **linear model
 plateaus** (sklearn_logreg 0.9846 → 0.9831): logistic regression has already extracted what a
 linear boundary can, so 25× more data does not help it. (3) The **unsupervised detector does

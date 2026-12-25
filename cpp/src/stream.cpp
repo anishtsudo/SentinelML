@@ -12,7 +12,8 @@
 
 namespace sentinel::stream {
 
-ReplayResult replay(const LinearModel& model, std::span<const float> features, ReplayOptions opts) {
+template <BatchScorer Model>
+ReplayResult replay(const Model& model, std::span<const float> features, ReplayOptions opts) {
     const std::size_t k = model.n_features();
     if (k == 0) {
         throw std::invalid_argument("stream::replay: model has no features");
@@ -72,5 +73,8 @@ ReplayResult replay(const LinearModel& model, std::span<const float> features, R
     }
     return result;
 }
+
+template ReplayResult replay(const LinearModel&, std::span<const float>, ReplayOptions);
+template ReplayResult replay(const TreeModel&, std::span<const float>, ReplayOptions);
 
 }  // namespace sentinel::stream

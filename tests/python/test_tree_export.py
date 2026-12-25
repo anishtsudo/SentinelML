@@ -64,6 +64,42 @@ def test_missing_value_matches_xgboost(tmp_path: Path) -> None:
     assert abs(ref - want) < 1e-5
 
 
+def test_values_exactly_on_thresholds_match_xgboost(tmp_path: Path) -> None:
+    """Few distinct, non-dyadic values: most rows sit exactly on a split threshold.
+
+    Regression: comparing float32 features with float64 thresholds misrouted these.
+    """
+    rng = np.random.default_rng(1)
+    X = (rng.integers(0, 12, size=(600, 5)) / 10.0).astype(np.float32)
+    y = ((X[:, 0] * X[:, 1] + X[:, 2]) > 0.9).astype(np.int32)
+    clf = xgb.XGBClassifier(n_estimators=20, max_depth=4, tree_method="hist", n_jobs=1).fit(X, y)
+    path = export_xgboost_binary(
+        clf.get_booster(), 5, ("benign", "attack"), tmp_path / "m.stm", reference_rows=X
+    )
+    model = load_tree_model(path)
+    thresholds = {(n.feature, n.threshold) for t in model.trees for n in t if not n.is_leaf}
+    assert any(thr in X[:, f] for f, thr in thresholds)  # the case is really exercised
+
+    ref = model.predict_proba(X.tolist())
+    want = clf.predict_proba(X)[:, 1]
+    assert max(abs(a - b) for a, b in zip(ref, want, strict=True)) < 1e-5
+
+
+def test_infinity_is_scored_as_missing(tmp_path: Path) -> None:
+    clf, X = _trained()
+    path = export_xgboost_binary(
+        clf.get_booster(), 5, ("benign", "attack"), tmp_path / "m.stm", reference_rows=X[:16]
+    )
+    model = load_tree_model(path)
+    for row in X[:20]:
+        for j in range(5):
+            missing, pos_inf, neg_inf = row.copy(), row.copy(), row.copy()
+            missing[j], pos_inf[j], neg_inf[j] = np.nan, np.inf, -np.inf
+            want = model.margin(missing.tolist())
+            assert model.margin(pos_inf.tolist()) == want
+            assert model.margin(neg_inf.tolist()) == want
+
+
 def test_labels_and_classify(tmp_path: Path) -> None:
     clf, X = _trained()
     path = export_xgboost_binary(

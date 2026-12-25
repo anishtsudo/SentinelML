@@ -33,10 +33,14 @@ Scoring contract::
 
     margin = base_margin + sum_over_trees( leaf_value reached by traversing the tree )
     traversal at an internal node on feature f, threshold t:
-        x[f] is NaN      -> default_left ? left : right
+        x[f] not finite  -> default_left ? left : right   (NaN and +/-inf)
         x[f] <  t        -> left
         x[f] >= t        -> right
     P(+) = sigmoid(margin);  label = positive if P(+) >= 0.5 else negative
+
+Infinities count as missing because that is how the model is trained:
+``zoo._as_matrix`` maps them to NaN (decisions D16), and XGBoost itself refuses
+``inf`` input. The scorers read raw ``.f32`` rows, so the rule lives in the contract.
 
 ``base_margin`` is derived empirically as ``xgboost_margin(row) - sum_leaf(row)`` and
 asserted constant across rows at export time. This reproduces XGBoost's raw margin
@@ -51,6 +55,7 @@ import json
 import math
 import struct
 import sys
+from array import array
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,9 +94,12 @@ def _parse_saved_tree(tree: dict) -> list[TreeNode]:
     ``left_children[i] == -1`` and carries its output in ``split_conditions[i]``;
     an internal node splits on ``x[split_indices[i]] < split_conditions[i]``, going
     to ``left_children[i]`` (else ``right_children[i]``), with missing values going
-    left when ``default_left[i]`` is set. Using the saved arrays rather than
-    ``get_dump`` avoids the decimal-rounding of printed thresholds, so the scorer
-    routes bit-identically to XGBoost.
+    left when ``default_left[i]`` is set.
+
+    Thresholds and leaves are rounded to float32 here, and that is essential: the
+    JSON carries the shortest decimal for each float32, which parsed as a Python
+    float64 is a slightly different number. ``hist`` puts thresholds exactly on data
+    values, so an unrounded ``x < threshold`` sends those rows the wrong way.
     """
     left = tree["left_children"]
     right = tree["right_children"]
@@ -101,12 +109,12 @@ def _parse_saved_tree(tree: dict) -> list[TreeNode]:
     nodes: list[TreeNode] = []
     for i in range(len(left)):
         if left[i] == -1:  # leaf
-            nodes.append(TreeNode(_LEAF_FEATURE, 0.0, 0, 0, False, float(conds[i])))
+            nodes.append(TreeNode(_LEAF_FEATURE, 0.0, 0, 0, False, _le_f32(conds[i])))
         else:
             nodes.append(
                 TreeNode(
                     int(feats[i]),
-                    float(conds[i]),
+                    _le_f32(conds[i]),
                     int(left[i]),
                     int(right[i]),
                     bool(defaults[i]),
@@ -130,7 +138,7 @@ def _score_margin(
         while not nodes[i].is_leaf:
             node = nodes[i]
             x = row[node.feature]
-            if math.isnan(x):
+            if not math.isfinite(x):
                 i = node.left if node.default_left else node.right
             elif x < node.threshold:
                 i = node.left
@@ -234,7 +242,8 @@ class SerializedTreeModel:
     def margin(self, row: Sequence[float]) -> float:
         if len(row) != self.n_features:
             raise ValueError(f"expected {self.n_features} features, got {len(row)}")
-        return _score_margin(self.trees, self.base_margin, row)
+        # float32 like the C++ engine: a float64 feature compares differently.
+        return _score_margin(self.trees, self.base_margin, array("f", row))
 
     def predict_proba(self, X: Sequence[Sequence[float]]) -> list[float]:
         return [_sigmoid(self.margin(row)) for row in X]

@@ -75,7 +75,51 @@ vectorised NEON C++ engine, so the gap is the combined win of C++, `-O3`, SIMD a
 threading over an interpreted scalar loop — it is not a comparison against an
 optimised NumPy/scikit-learn scorer, which would be far closer to the C++ number.
 
+## XGBoost tree ensemble (2026-12-25)
+
+The E1 detector: 200 trees, max depth 6, trained on all 1,093,627 train rows, served
+from `.stm`. Same test split (359,977 rows). Medians of 12 timed iterations after 2
+warmups; the machine was in normal use rather than idle, so treat differences under
+~5 % as noise.
+
+| threads | C++ engine (pool) | XGBoost `inplace_predict` | C++ vs XGBoost |
+|--:|--:|--:|--:|
+| 1 | 809 ms, 0.44 M rows/s | 379 ms, 0.95 M rows/s | 2.1× slower |
+| 2 | 421 ms, 0.85 M rows/s | 194 ms, 1.86 M rows/s | 2.2× slower |
+| 4 | 218 ms, 1.65 M rows/s | 98 ms, 3.67 M rows/s | 2.2× slower |
+| 8 | 165 ms, 2.19 M rows/s | 76 ms, 4.77 M rows/s | 2.2× slower |
+
+- **The engine is currently about half as fast as XGBoost's own predictor.** That
+  predictor is optimised C++ too, so it is the bar that matters. Ours is a direct
+  port of the scoring contract: one row at a time, 24-byte nodes, one heap allocation
+  per tree. Compact nodes and scoring rows in blocks are the obvious next candidates,
+  not yet tried.
+- Against the pure-Python reference (0.0148 M rows/s, 2,000-row subset) it is ~30×
+  faster on one thread and ~150× on eight.
+- **The better detector costs ~290× the linear model's single-thread time**
+  (0.44 vs 128 M rows/s).
+- **It scales with cores where the linear model did not** (4.9× vs 2.3× at 8
+  threads), which suggests this workload is limited by compute, not memory bandwidth.
+- Streaming, 1,024-flow ticks, single pass: median / p99 tick latency 2.61 / 2.84 ms
+  on 1 thread, 0.71 / 0.76 ms on 4, 0.58 / 0.62 ms on 8. Unlike the linear model,
+  threads do help here, because each tick now holds enough work to split.
+
+Reproduce:
+
+```bash
+D=data/processed/cicids2017_improved; M=models/cicids2017_e1_xgboost
+PYTHONPATH=src python scripts/export_e1_xgboost.py $D $M.stm
+./build/release/cpp/sentinel_score $M.stm $D/test.f32 8 results/cpp_probs.f32
+PYTHONPATH=src python scripts/check_tree_parity.py $D $M.ubj results/cpp_probs.f32
+./build/release/cpp/sentinel_bench $M.stm $D/test.f32 1,2,4,8 12 2
+PYTHONPATH=src python scripts/bench_xgboost.py $D $M.ubj --iters 12
+./build/release/cpp/sentinel_stream $M.stm $D/test.f32 1024 4
+```
+
 ## Streaming replay (Phase 6)
+
+The numbers in this section are for the linear model; XGBoost's are above.
+
 
 `sentinel_stream` replays the test set as a stream of micro-batches ("ticks")
 through a reused thread pool, simulating a live feed. These are **single-pass**

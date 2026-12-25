@@ -8,6 +8,7 @@
 
 #include "sentinel/linear_model.hpp"
 #include "sentinel/stream.hpp"
+#include "sentinel/tree_model.hpp"
 
 namespace {
 
@@ -26,7 +27,8 @@ std::vector<float> make_batch(std::size_t n_rows, std::size_t k) {
 }
 
 // Reference positive count: rows the batch scorer predicts as the positive class.
-std::size_t expected_positives(const sentinel::LinearModel& model, std::span<const float> batch) {
+template <class Model>
+std::size_t expected_positives(const Model& model, std::span<const float> batch) {
     const auto probs = model.probabilities(batch);
     std::size_t positives = 0;
     for (const float p : probs) {
@@ -90,4 +92,20 @@ TEST(Stream, RejectsRaggedFeatures) {
     const auto model = tiny_model();
     const std::vector<float> ragged(model.n_features() + 1, 0.0f);  // not a whole row count
     EXPECT_THROW((void)sentinel::stream::replay(model, ragged, {}), std::invalid_argument);
+}
+
+TEST(Stream, ReplaysTreeModel) {
+    const auto model =
+        sentinel::TreeModel::load(fs::path{SENTINEL_TEST_DATA_DIR} / "tree_tiny.stm");
+    std::vector<float> features;
+    for (std::size_t i = 0; i < 300; ++i) {
+        const bool attack = i % 4 == 0;
+        features.insert(features.end(), {static_cast<float>(i % 18), attack ? 6000.0f : 1000.0f,
+                                         attack ? 55.0f : -3.0f, attack ? 1.0f : 0.0f});
+    }
+    const auto r = sentinel::stream::replay(model, features, {.batch_rows = 64, .n_threads = 2});
+    EXPECT_EQ(r.rows, 300u);
+    EXPECT_EQ(r.positives, expected_positives(model, features));
+    EXPECT_GT(r.positives, 0u);
+    EXPECT_LT(r.positives, r.rows);
 }

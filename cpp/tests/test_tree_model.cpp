@@ -2,8 +2,11 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -110,4 +113,43 @@ TEST(TreeModel, RejectsFeatureCountMismatch) {
     const auto model = sentinel::TreeModel::load(data_dir() / "tree_tiny.stm");
     const std::vector<float> wrong(model.n_features() + 1, 0.0f);
     EXPECT_THROW((void)model.probability(wrong), std::invalid_argument);
+}
+
+// Hand-written .stm image: one stump on feature 0 at threshold 1, whose missing
+// values go LEFT. +inf compares >= threshold, so a scorer that only checked for
+// NaN would send it right; training treats inf as missing, so it must go left.
+TEST(TreeModel, InfinityTakesTheMissingDirection) {
+    std::vector<std::byte> bytes;
+    const auto put = [&bytes](const auto& v) {
+        const auto raw = std::as_bytes(std::span(&v, 1));
+        bytes.insert(bytes.end(), raw.begin(), raw.end());
+    };
+    const auto node = [&put](std::int32_t f, float t, std::uint32_t l, std::uint32_t r,
+                             std::uint32_t missing_left, float leaf) {
+        put(f), put(t), put(l), put(r), put(missing_left), put(leaf);
+    };
+    for (const char c : {'S', 'T', 'M', '1'}) {
+        put(c);
+    }
+    put(std::uint32_t{1});  // version
+    put(std::uint32_t{1});  // kind
+    put(std::uint32_t{1});  // n_features
+    put(std::uint32_t{1});  // n_trees
+    put(0.0f);              // base_margin
+    put(std::uint32_t{3});  // nodes
+    node(0, 1.0f, 1, 2, 1, 0.0f);
+    node(-1, 0.0f, 0, 0, 0, -2.0f);
+    node(-1, 0.0f, 0, 0, 0, 3.0f);
+    for (const char label : {'n', 'p'}) {
+        put(std::uint32_t{1});
+        put(label);
+    }
+    const auto model = sentinel::TreeModel::parse(bytes);
+    const auto margin = [&model](float x) { return model.margin(std::span(&x, 1)); };
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    EXPECT_FLOAT_EQ(margin(0.5f), -2.0f);
+    EXPECT_FLOAT_EQ(margin(1.0f), 3.0f);  // equal to the threshold goes right
+    EXPECT_FLOAT_EQ(margin(std::numeric_limits<float>::quiet_NaN()), -2.0f);
+    EXPECT_FLOAT_EQ(margin(inf), -2.0f);
+    EXPECT_FLOAT_EQ(margin(-inf), -2.0f);
 }

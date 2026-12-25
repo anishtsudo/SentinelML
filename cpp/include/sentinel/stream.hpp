@@ -5,6 +5,8 @@
 
 #include "sentinel/bench.hpp"
 #include "sentinel/linear_model.hpp"
+#include "sentinel/scorer.hpp"
+#include "sentinel/tree_model.hpp"
 
 namespace sentinel::stream {
 
@@ -37,8 +39,12 @@ struct ReplayResult {
 // Replay `features` (row-major, n_rows x model.n_features()) through `model` as a
 // sequence of micro-batches, scoring each tick with a reused thread pool and
 // recording per-tick latency. Throws std::invalid_argument on a shape mismatch
-// or a zero batch size.
-[[nodiscard]] ReplayResult replay(const LinearModel& model, std::span<const float> features,
+// or a zero batch size. Instantiated in stream.cpp for LinearModel and TreeModel.
+template <BatchScorer Model>
+[[nodiscard]] ReplayResult replay(const Model& model, std::span<const float> features,
                                   ReplayOptions opts = {});
+
+extern template ReplayResult replay(const LinearModel&, std::span<const float>, ReplayOptions);
+extern template ReplayResult replay(const TreeModel&, std::span<const float>, ReplayOptions);
 
 }  // namespace sentinel::stream

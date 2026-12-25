@@ -202,7 +202,7 @@ Re-ran the supervised zoo on all 1,093,627 train rows (`scripts/run_e1_zoo.py
 forest 0.9997 / 0.9994, sklearn LR 0.9831 / 0.9736, isolation forest 0.7751 / 0.5881.
 
 Conclusions: (1) the tree models gain from the full set (RF +0.0025, XGB +0.0009 macro-F1
-over the 2 % sample) and are now **statistically tied** — XGBoost remains the C++-engine
+over the 2 % sample) and are now **nearly equal** (one run each; not tested statistically) — XGBoost remains the C++-engine
 target but only on a hair; random forest is an equally defensible choice. (2) The linear
 model has plateaued (more data does not move it), and the unsupervised detector does not
 improve either. (3) **The near-perfect scores are a property of CICIDS2017, not evidence of
@@ -252,11 +252,9 @@ batched/threaded driver unchanged (the wiring itself is the next step). Scope: b
 softmax extension.
 
 Two correctness decisions that make Python↔C++↔XGBoost parity exact:
-1. **Parse XGBoost's saved-model JSON arrays, not `get_dump`.** The text dump prints
-   `split_condition` as a rounded decimal that need not round-trip to the internal
-   float32, so rows near a threshold can route differently. The saved arrays
-   (`left_children`, `right_children`, `split_indices`, `split_conditions`,
-   `default_left`) carry exact float32 and contiguous node indices.
+1. **Parse XGBoost's saved-model JSON arrays.** They are flat, with contiguous node
+   indices. (This entry first claimed `get_dump` loses threshold precision. That was
+   wrong; see D21.)
 2. **Derive `base_margin` empirically** as `xgboost_margin(row) − Σ leaf(row)`,
    asserted constant across reference rows at export time. This reproduces XGBoost's
    raw margin by construction (sidestepping `base_score` representation differences
@@ -267,3 +265,30 @@ to < 1e-5 on the committed fixture (incl. a NaN/missing-value row) and on random
 non-linear data (`scripts/make_cpp_tree_fixture.py`, `tests/python/test_tree_export.py`,
 `cpp/tests/test_tree_model.cpp`). Next: wire `TreeModel` into `inference::score` and
 benchmark XGBoost throughput against the linear engine and pure Python.
+
+## D21 — XGBoost through the whole C++ engine; two parity bugs fixed
+`inference::score` and `stream::replay` are now templates over a `BatchScorer` concept
+(`n_features()` + `score_into()`), instantiated for `LinearModel` and `TreeModel`. The
+tools choose the model type from the file's magic bytes. Compile-time dispatch keeps
+virtual calls out of the hot loop.
+
+Serving the real model exposed two bugs the small fixtures had missed:
+
+1. **float32 thresholds compared as float64.** XGBoost's JSON holds the shortest decimal
+   for each float32, and parsing it as a Python float gives a slightly different number.
+   `hist` places thresholds exactly on data values, so those rows went the wrong way in
+   the Python reference (raw-score spread 1.45 on a 109k-row model; 1.5e-5 once rounded).
+   Only the Python side was affected, since the file and C++ were always float32. The
+   `base_margin` constancy check caught it and blocked the export. **This corrects D20**:
+   `get_dump` gives the same 1.5e-5 when rounded, so its precision was never the problem.
+2. **Infinity was not treated as missing.** Training maps `inf` to NaN (D16) but the
+   scorers tested only for NaN. The `.stm` contract now says any non-finite value takes
+   the default direction, in both languages. One test row is affected.
+
+Verified on the full test split against XGBoost itself (`scripts/check_tree_parity.py`):
+0 label disagreements in 359,977 rows, max probability error 4.2e-7, and the E1 metrics
+recomputed from C++ output match D18 (macro-F1 0.9998).
+
+Speed: about 2x **slower** than XGBoost's own predictor at every thread count
+(docs/benchmarks.md). The scorer is a straightforward port, so node layout and row
+blocking are the next step for Phase 4.

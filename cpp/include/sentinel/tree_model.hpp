@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <span>
@@ -18,9 +19,11 @@ namespace sentinel {
 //   label  = positive_label if P(+) >= 0.5 else negative_label
 //
 // Traversal at an internal node on feature f, threshold t:
-//   x[f] is NaN -> default_left ? left : right
-//   x[f] <  t   -> left
-//   x[f] >= t   -> right
+//   x[f] not finite -> default_left ? left : right
+//   x[f] <  t       -> left
+//   x[f] >= t       -> right
+// NaN and +/-inf are both "missing": training maps inf to NaN (decisions D16), so
+// raw rows containing inf must take the default direction here too.
 class TreeModel {
 public:
     struct Node {
@@ -28,7 +31,7 @@ public:
         float threshold;           // split threshold (leaf: unused)
         std::uint32_t left;        // child for x < threshold (leaf: unused)
         std::uint32_t right;       // child for x >= threshold (leaf: unused)
-        bool default_left;         // NaN goes left when set (leaf: unused)
+        bool default_left;         // missing goes left when set (leaf: unused)
         float leaf_value;          // leaf output (internal: unused)
 
         [[nodiscard]] bool is_leaf() const noexcept { return feature < 0; }

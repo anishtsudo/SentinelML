@@ -172,7 +172,7 @@ float TreeModel::margin(std::span<const float> row) const {
                 break;
             }
             const float x = row[static_cast<std::size_t>(nd.feature)];
-            if (std::isnan(x)) {
+            if (!std::isfinite(x)) {
                 i = nd.default_left ? nd.left : nd.right;
             } else if (x < nd.threshold) {
                 i = nd.left;

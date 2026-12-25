@@ -8,7 +8,8 @@
 
 namespace sentinel::inference {
 
-void score(const LinearModel& model, std::span<const float> batch, std::span<float> out,
+template <BatchScorer Model>
+void score(const Model& model, std::span<const float> batch, std::span<float> out,
            Options opts) {
     const std::size_t k = model.n_features();
     if (k == 0) {
@@ -62,7 +63,8 @@ void score(const LinearModel& model, std::span<const float> batch, std::span<flo
     }
 }
 
-void score(const LinearModel& model, std::span<const float> batch, std::span<float> out,
+template <BatchScorer Model>
+void score(const Model& model, std::span<const float> batch, std::span<float> out,
            ThreadPool& pool) {
     const std::size_t k = model.n_features();
     if (k == 0) {
@@ -80,5 +82,10 @@ void score(const LinearModel& model, std::span<const float> batch, std::span<flo
         model.score_into(batch.subspan(start * k, rows * k), out.subspan(start, rows));
     });
 }
+
+template void score(const LinearModel&, std::span<const float>, std::span<float>, Options);
+template void score(const TreeModel&, std::span<const float>, std::span<float>, Options);
+template void score(const LinearModel&, std::span<const float>, std::span<float>, ThreadPool&);
+template void score(const TreeModel&, std::span<const float>, std::span<float>, ThreadPool&);
 
 }  // namespace sentinel::inference

@@ -9,7 +9,7 @@ memory and compute, on a single Apple Silicon machine with no GPU/CUDA.
 
 All results in this repository come from one machine unless stated otherwise:
 Apple M4 (4 performance + 6 efficiency cores), 16 GB unified memory, macOS 26.6,
-Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
+Apple clang 21, Python 3.12. Run `python -m sentinelml.env` for the full report.
 
 ## Status
 
@@ -17,10 +17,10 @@ Apple clang 21, Python 3.13. Run `python -m sentinelml.env` for the full report.
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
 | 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest, materialize; 131 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed float32 materialization ready |
-| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — stdlib harness + baselines + from-scratch logistic regression + E1 runner (`sentinelml.models`, `sentinelml.experiments`); **first real E1 result** on CICIDS2017: stdlib LR macro-F1 0.980, attack recall 0.972 (majority floor: recall 0.0) — see [research/dataset_analysis.md](research/dataset_analysis.md); scikit-learn/XGBoost on the full set pending the scientific stack |
-| 4 | C++ inference engine (batching, threads, layout, NEON) | in progress — `.slm` model format + `sentinel::LinearModel` loader scoring via NEON `simd::dot`, batched + multi-threaded inference (`sentinel::inference`, persistent `sentinel::ThreadPool`), parity-tested against the Python reference; `sentinel_score` tool runs a model over a `.f32` file (rigorous benchmarks are Phase 5) |
-| 5 | Benchmarking framework | in progress — `sentinel::bench` (warmup, iterations, latency percentiles) + `sentinel_bench` thread-scaling tool and a Python baseline (`scripts/bench_python.py`); first measured numbers in [docs/benchmarks.md](docs/benchmarks.md) (full 360k-row test set: ~128 M rows/s single-thread, ~294 M at 8 threads; ~400–920× the pure-Python reference) |
-| 6 | Streaming replay prototype | in progress — `sentinel::stream` replays flows as micro-batch ticks through a reused pool with per-tick latency + optional rate pacing; `sentinel_stream` tool. Sustained ~130 M rows/s; a 1024-flow tick classified in ~7 µs (p99 ~22 µs) — see [docs/benchmarks.md](docs/benchmarks.md) |
+| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — E1 (binary) and E2 (attack family) run on the full CICIDS2017 split: XGBoost macro-F1 0.9998 binary, 0.8736 by family — see [research/dataset_analysis.md](research/dataset_analysis.md). Remaining: MLP, E3 cross-dataset |
+| 4 | C++ inference engine (batching, threads, layout, NEON) | in progress — linear (`.slm`, NEON) and XGBoost (`.stm`) models served through one batched, multi-threaded engine; XGBoost output matches the original on all 359,977 test rows (0 label differences). Remaining: faster tree layout |
+| 5 | Benchmarking framework | in progress — `sentinel_bench` thread scaling plus Python and XGBoost baselines. 8 threads: linear ~294 M rows/s, XGBoost ~2.2 M rows/s, which is currently ~2× slower than XGBoost's own predictor — see [docs/benchmarks.md](docs/benchmarks.md) |
+| 6 | Streaming replay prototype | in progress — `sentinel_stream` replays micro-batch ticks with per-tick latency and optional pacing. Median for a 1,024-flow tick: linear ~7 µs (1 thread), XGBoost ~0.7 ms (4 threads) — see [docs/benchmarks.md](docs/benchmarks.md) |
 
 ## Layout
 
@@ -124,7 +124,7 @@ models drop into the exact same harness.
   isolation forest) and XGBoost behind the same interface; requires the conda env
 - `sentinelml.models.export` / `.tree_export` — serialise a trained model to the
   C++ engine's formats: `.slm` (linear) and `.stm` (XGBoost tree ensemble), each
-  with a Python reference scorer the C++ port is checked against bit-for-bit
+  with a Python reference scorer the C++ port is tested against
 
 ```bash
 # stdlib-only E1 (--max-train-rows keeps pure-Python gradient descent tractable)
@@ -139,7 +139,7 @@ PYTHONPATH=src python scripts/run_e2_zoo.py <out_dir> --max-train-rows 0 \
 ```
 
 **E1 (binary), full 1.09M-row train / 360k-row test:** XGBoost and random forest are
-tied and near-perfect (macro-F1 0.9998 / 0.9997); scikit-learn logistic regression
+nearly equal and near-perfect (macro-F1 0.9998 / 0.9997); scikit-learn logistic regression
 plateaus at 0.9831 (validating the from-scratch stdlib model at 0.9795); the
 isolation forest trails at 0.59 attack recall.
 
