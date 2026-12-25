@@ -10,6 +10,7 @@ from sentinelml.data.split import (
     TRAIN,
     VAL,
     SplitConfig,
+    assign_grouped,
     assign_sorted,
     assign_splits,
     split_counts,
@@ -112,3 +113,48 @@ def test_assign_splits_counts_total() -> None:
 
 def test_split_counts_includes_all_keys() -> None:
     assert split_counts([TRAIN, TRAIN]) == {TRAIN: 2, VAL: 0, TEST: 0, DROP: 0}
+
+
+# --- group-aware stratified split (assign_grouped) --------------------------
+
+
+def test_assign_grouped_empty() -> None:
+    assert assign_grouped([]) == []
+
+
+def test_assign_grouped_no_drop_and_hits_fractions() -> None:
+    # 10 single-flow groups -> exactly 6/2/2 regardless of hash order.
+    out = assign_grouped([f"g{i}" for i in range(10)])
+    assert DROP not in out
+    counts = split_counts(out)
+    assert (counts[TRAIN], counts[VAL], counts[TEST]) == (6, 2, 2)
+
+
+def test_assign_grouped_keeps_groups_together() -> None:
+    # Every flow of a given group must land in the same split.
+    keys = ["a", "b", "a", "c", "b", "a", "d", "e", "c", "f"]
+    out = assign_grouped(keys)
+    by_group: dict[str, set[str]] = {}
+    for key, assignment in zip(keys, out, strict=True):
+        by_group.setdefault(key, set()).add(assignment)
+    assert all(len(splits) == 1 for splits in by_group.values())
+
+
+def test_assign_grouped_is_deterministic() -> None:
+    keys = ["x", "y", "z", "x", "w", "y", "v", "u"]
+    assert assign_grouped(keys) == assign_grouped(keys)
+
+
+def test_assign_grouped_single_group_all_train() -> None:
+    # A one-connection episode (e.g. Heartbleed) cannot be split: all to train.
+    out = assign_grouped(["only"] * 5)
+    assert set(out) == {TRAIN}
+
+
+def test_assign_grouped_large_group_stays_intact() -> None:
+    # One big group plus small ones: the big group is never split across bins.
+    keys = ["big"] * 50 + [f"s{i}" for i in range(50)]
+    out = assign_grouped(keys)
+    big_splits = {a for k, a in zip(keys, out, strict=True) if k == "big"}
+    assert len(big_splits) == 1
+    assert DROP not in out

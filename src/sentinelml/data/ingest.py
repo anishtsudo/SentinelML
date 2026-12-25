@@ -39,7 +39,7 @@ from .dedup import CONFLICTING, EXACT_DUPLICATE, KEEP, DedupResult, dedup
 from .dedup import DROP as DEDUP_DROP
 from .labels import map_label
 from .split import DROP as SPLIT_DROP
-from .split import SplitConfig, assign_splits
+from .split import SplitConfig, assign_grouped, assign_sorted
 
 csv.field_size_limit(10_000_000)
 
@@ -105,6 +105,14 @@ class IngestConfig:
     identifier columns are ``[VERIFY]`` items. By default the label is the last
     column, there is no timestamp column (row order is used), and every column
     except the label / timestamp / ``exclude_columns`` is a feature.
+
+    Split strategy is hybrid (decision D12): episodes whose family is in
+    ``temporal_families`` use the temporal block split + embargo (:mod:`.split`
+    :func:`~sentinelml.data.split.assign_sorted`); all others — the one-shot
+    attack bursts — use the group-aware stratified split
+    (:func:`~sentinelml.data.split.assign_grouped`) keyed by ``group_columns``
+    (default: ``Flow ID`` if present, else the 5-tuple Src/Dst IP+Port+Protocol),
+    so connections stay intact and dense attacks still get non-empty val/test.
     """
 
     feature_columns: Sequence[str] | None = None
@@ -114,6 +122,8 @@ class IngestConfig:
     parse_timestamp: Callable[[str], float] = float
     episode_key: Callable[[str, float], Hashable] = default_episode_key
     split: SplitConfig = field(default_factory=SplitConfig)
+    group_columns: Sequence[str] | None = None
+    temporal_families: frozenset[str] = frozenset({"Benign"})
 
 
 @dataclass(frozen=True)
@@ -128,6 +138,7 @@ class IngestRecord:
     family: str
     timestamp: float
     episode: Hashable
+    group: Hashable  # connection key for the grouped split; None if unavailable
 
 
 class _Selector:
@@ -157,6 +168,24 @@ class _Selector:
             if self.ts_index is not None:
                 skip.add(self.ts_index)
             self.feature_indices = [i for i in range(len(header)) if i not in skip]
+
+        # Connection-group columns for the grouped split. Explicit if given;
+        # else the Flow ID column; else the 5-tuple; else none (each flow alone).
+        def maybe(name: str) -> int | None:
+            w = name.strip().lower()
+            return next((i for i, h in enumerate(lower) if h == w), None)
+
+        if config.group_columns is not None:
+            self.group_indices = [find(c) for c in config.group_columns]
+        else:
+            flow_id = maybe("Flow ID")
+            if flow_id is not None:
+                self.group_indices = [flow_id]
+            else:
+                five = [maybe(c) for c in ("Src IP", "Dst IP", "Src Port", "Dst Port", "Protocol")]
+                self.group_indices = (
+                    [i for i in five if i is not None] if any(v is not None for v in five) else []
+                )
 
 
 def iter_members(source: str | Path) -> Iterator[tuple[str, list[str], Iterator[list[str]]]]:
@@ -224,6 +253,7 @@ def stream_records(
             else:
                 timestamp = float(idx)
             key = feature_key(cells[i] for i in sel.feature_indices)
+            group = tuple(cells[i] for i in sel.group_indices) if sel.group_indices else None
             yield IngestRecord(
                 member=member,
                 row_index=idx,
@@ -233,6 +263,7 @@ def stream_records(
                 family=family,
                 timestamp=timestamp,
                 episode=config.episode_key(canonical, timestamp),
+                group=group,
             )
 
 
@@ -349,11 +380,14 @@ def run_ingest(
     source: str | Path,
     config: IngestConfig = IngestConfig(),
 ) -> IngestResult:
-    """Stream ``source``, apply the §3.7 dedup policy, then the §3.1 split.
+    """Stream ``source``, apply the §3.7 dedup policy, then the hybrid split.
 
     Dedup runs over every row; the split runs over the survivors only, so no
-    identical float32 vector can appear in two splits. Returns an
-    :class:`IngestResult`; writing artifacts is :func:`write_report`.
+    identical float32 vector can appear in two splits. Each surviving episode is
+    then split by strategy (D12): temporal block + embargo if its family is in
+    ``config.temporal_families`` (Benign), otherwise group-aware stratified by
+    connection. Returns an :class:`IngestResult`; writing artifacts is
+    :func:`write_report`.
     """
     keys = array.array("Q")
     label_ids = array.array("i")
@@ -367,13 +401,15 @@ def run_ingest(
     members: list[str] = []
     member_index: dict[str, int] = {}
     label_index: dict[str, int] = {}
+    canon_family: dict[str, str] = {}
+    group_of: dict[int, Hashable] = {}  # only for grouped (non-temporal) rows
 
     malformed = [0]
 
     def _count_malformed(_member: str, _idx: int) -> None:
         malformed[0] += 1
 
-    for rec in stream_records(source, config, on_malformed=_count_malformed):
+    for i, rec in enumerate(stream_records(source, config, on_malformed=_count_malformed)):
         keys.append(rec.feature_key)
         label_ids.append(label_index.setdefault(rec.canonical, len(label_index)))
         timestamps.append(rec.timestamp)
@@ -385,18 +421,33 @@ def run_ingest(
         raw_labels.append(rec.raw_label)
         canonical.append(rec.canonical)
         episodes.append(rec.episode)
+        canon_family.setdefault(rec.canonical, rec.family)
+        if rec.family not in config.temporal_families:
+            # group key for the stratified split; fall back to the row's own
+            # identity when no group columns exist (each flow its own group).
+            group_of[i] = rec.group if rec.group is not None else i
 
     n_rows = len(keys)
     dedup_result = dedup(_KeyLabelView(keys, label_ids))
 
-    # Split over survivors only, then scatter back to ingest order.
-    survivors = [i for i in range(n_rows) if dedup_result.decisions[i] == KEEP]
-    split_records = [(episodes[i], timestamps[i]) for i in survivors]
-    survivor_assignments = assign_splits(split_records, config.split)
+    # Split survivors per episode, choosing temporal vs grouped by family.
+    survivors_by_episode: dict[Hashable, list[int]] = {}
+    for i in range(n_rows):
+        if dedup_result.decisions[i] == KEEP:
+            survivors_by_episode.setdefault(episodes[i], []).append(i)
 
     assignments = [DEDUP_DROP] * n_rows
-    for local, global_idx in enumerate(survivors):
-        assignments[global_idx] = survivor_assignments[local]
+    for idxs in survivors_by_episode.values():
+        family = canon_family[canonical[idxs[0]]]
+        if family in config.temporal_families:
+            order = sorted(idxs, key=lambda i: (timestamps[i], i))
+            sub = assign_sorted([timestamps[i] for i in order], config.split)
+            for local, i in enumerate(order):
+                assignments[i] = sub[local]
+        else:
+            sub = assign_grouped([group_of[i] for i in idxs], config.split)
+            for local, i in enumerate(idxs):
+                assignments[i] = sub[local]
 
     return IngestResult(
         n_rows=n_rows,

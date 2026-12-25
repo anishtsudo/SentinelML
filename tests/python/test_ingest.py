@@ -263,6 +263,76 @@ def test_write_report_emits_summary_and_manifest(tmp_path: Path) -> None:
     assert all("member" in e and "row_index" in e for e in manifest)
 
 
+# --- hybrid split: temporal for Benign, grouped for attacks (D12) -----------
+
+GHEADER = "Flow ID,f1,Timestamp,Label"
+
+
+def _gwrite(path: Path, rows: list[str]) -> None:
+    path.write_text(GHEADER + "\n" + "\n".join(rows) + "\n", encoding="latin-1")
+
+
+def _gconfig(**kw: object) -> IngestConfig:
+    base: dict[str, object] = {
+        "label_column": "Label",
+        "timestamp_column": "Timestamp",
+        "exclude_columns": ["Flow ID"],  # identifier: not a feature, but the group key
+        "split": SplitConfig(train_frac=0.6, val_frac=0.2, embargo=120.0),
+    }
+    base.update(kw)
+    return IngestConfig(**base)  # type: ignore[arg-type]
+
+
+def test_dense_attack_burst_gets_nonempty_val_via_grouping(tmp_path: Path) -> None:
+    # 10 distinct DoS-Hulk flows in a <10s burst, 10 distinct connections.
+    # Under a temporal split the 120s embargo would wipe val to 0; the grouped
+    # split keeps connections whole and yields a real 6/2/2.
+    rows = [f"c{i},{i},{i},DoS Hulk" for i in range(10)]
+    csv_path = tmp_path / "attack.csv"
+    _gwrite(csv_path, rows)
+    s = run_ingest(csv_path, _gconfig()).summary()
+    hulk = s["per_class"]["DoS-Hulk"]
+    assert hulk["embargo_drop"] == 0  # grouped split never embargoes
+    assert (hulk["train"], hulk["val"], hulk["test"]) == (6, 2, 2)
+
+
+def test_benign_still_uses_temporal_split_with_embargo(tmp_path: Path) -> None:
+    # A dense Benign burst still goes through the temporal split, so the embargo
+    # still drops boundary flows (temporal path is unchanged for Benign).
+    rows = [f"c{i},{i},{i},BENIGN" for i in range(10)]
+    csv_path = tmp_path / "benign.csv"
+    _gwrite(csv_path, rows)
+    s = run_ingest(csv_path, _gconfig()).summary()
+    assert s["per_class"]["Benign"]["embargo_drop"] > 0
+
+
+def test_grouped_split_keeps_connections_together(tmp_path: Path) -> None:
+    # Flows sharing a Flow ID must land in the same split.
+    rows = []
+    for conn in range(8):
+        for _ in range(3):  # 3 flows per connection, distinct features
+            rows.append(f"conn{conn},{conn}{len(rows)},{len(rows)},PortScan")
+    csv_path = tmp_path / "scan.csv"
+    _gwrite(csv_path, rows)
+    result = run_ingest(csv_path, _gconfig())
+    # Rebuild connection -> splits from input order (all rows are PortScan, kept).
+    conns = [f"conn{c}" for c in range(8) for _ in range(3)]
+    by_conn: dict[str, set[str]] = {}
+    for conn, assign in zip(conns, result.assignments, strict=True):
+        by_conn.setdefault(conn, set()).add(assign)
+    assert all(len(splits) == 1 for splits in by_conn.values())
+
+
+def test_temporal_families_is_configurable(tmp_path: Path) -> None:
+    # Make DoS a temporal family too -> it should now embargo like Benign.
+    rows = [f"c{i},{i},{i},DoS Hulk" for i in range(10)]
+    csv_path = tmp_path / "attack.csv"
+    _gwrite(csv_path, rows)
+    cfg = _gconfig(temporal_families=frozenset({"Benign", "DoS"}))
+    s = run_ingest(csv_path, cfg).summary()
+    assert s["per_class"]["DoS-Hulk"]["embargo_drop"] > 0
+
+
 def test_write_report_omits_manifest_by_default(tmp_path: Path) -> None:
     # The per-row manifest is opt-in (it is hundreds of MB on real data).
     csv_path = tmp_path / "d.csv"

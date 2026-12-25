@@ -95,13 +95,36 @@ only `id`, `Flow ID`, `Src IP`, `Dst IP`, `Src Port`, `Timestamp`, `Label` and
 `Attempted Category`. With `Dst Port` in, global conflicts fall 91,253 → 14,140.
 
 ## D12 — Keep the 120 s embargo; one-shot attack bursts are reported qualitatively
-The §3.1 temporal split cuts each class×day episode 60/20/20 by time, then drops flows
-within 120 s of a cut. CICIDS2017 attacks are each a single scripted burst lasting
-minutes, so both cut points fall within one 120 s window and the embargo swallows the
-whole validation slice: DoS-Hulk, DDoS, PortScan, DoS-GoldenEye, WebAttack-XSS and
-WebAttack-SQLi all get **val = 0**, and the embargo drops 40–80 % of each dense class.
-We keep the 120 s embargo (faithful to §3.1 and to the anti-leakage intent) and accept
-that a *temporal* split within a one-shot attack is close to ill-posed: these classes
-are reported qualitatively (ties into D-D), and E3 should lean on Benign-vs-attack and
-cross-dataset evaluation rather than per-attack temporal val/test. Revisit if the
-models need real per-class validation folds.
+**Superseded by D13.** The §3.1 temporal split cuts each class×day episode 60/20/20 by
+time, then drops flows within 120 s of a cut. CICIDS2017 attacks are each a single
+scripted burst lasting minutes, so both cut points fall within one 120 s window and the
+embargo swallows the whole validation slice: DoS-Hulk, DDoS, PortScan, DoS-GoldenEye,
+WebAttack-XSS and WebAttack-SQLi all got **val = 0**, and the embargo dropped 40–80 % of
+each dense class. The initial call was to keep the embargo and report these classes
+qualitatively, but on reflection a *temporal* split within a one-shot attack is
+ill-posed enough to fix properly — see D13.
+
+## D13 — Hybrid split: temporal for Benign, group-aware stratified for attacks
+Replaces D12. The split strategy is now chosen per episode by family
+(`IngestConfig.temporal_families`, default `{"Benign"}`):
+
+- **Benign** keeps the temporal block split + 120 s embargo (`split.assign_sorted`):
+  background traffic is continuous, so temporal generalisation is meaningful and
+  connection-fragment leakage across a time boundary is a real risk.
+- **Attacks** use a **group-aware stratified split** (`split.assign_grouped`): flows are
+  grouped by connection (`Flow ID`, else the 5-tuple), whole groups are ordered by a
+  stable hash of the key and filled by cumulative count to hit 60/20/20, with **no
+  embargo**. Keeping each connection intact is precisely what the embargo was trying to
+  approximate, so it does the anti-leakage job without erasing dense bursts, and every
+  class with ≥ 3 connections gets non-empty val/test. One-connection classes (e.g.
+  Heartbleed) still cannot be split and land wholly in train — reported qualitatively
+  (D-D). The group columns are identifiers used for grouping only; they stay out of the
+  feature set.
+
+Rationale: a temporal val/test split *within* a single scripted attack tests nothing
+real (there is no "later" of a one-shot event), whereas holding out whole connections
+tests generalisation to unseen connections of the same attack — the useful question.
+Validated on synthetic fixtures (123 stdlib tests). **Not yet re-run on the real
+dataset** (the 328 MB archive was deleted to save disk); the per-class table in
+`dataset_analysis.md` still reflects the old temporal-only split (D12) and will be
+regenerated on the next run with data present.

@@ -316,11 +316,13 @@ raised conflicts to 91,253 and all but destroyed PortScan (D11).
 | WebAttack-SQLi | 18 | 0 | 0 | 6 | 0 | 0 | 12 |
 | Heartbleed | 11 | 0 | 0 | 6 | 1 | 2 | 2 |
 
-**Caveat — the temporal split breaks one-shot attacks (D12).** Because each attack is
-a single scripted burst, the 120 s embargo around both cut points erases the whole
-validation slice for the dense classes: **val = 0 for PortScan, DoS-Hulk, DDoS,
-DoS-GoldenEye, WebAttack-XSS and WebAttack-SQLi**, and the embargo drops 40–80 % of
-each. A temporal val/test split *within* a one-shot attack is close to ill-posed;
-these classes must be treated qualitatively, and evaluation should lean on
-Benign-vs-attack and cross-dataset tests. This is the most important open methodology
-item surfaced by the real data.
+**Caveat — the table above is the OLD temporal-only split (D12), since fixed (D13).**
+Because each attack is a single scripted burst, the 120 s embargo around both cut points
+erased the whole validation slice for the dense classes: **val = 0 for PortScan,
+DoS-Hulk, DDoS, DoS-GoldenEye, WebAttack-XSS and WebAttack-SQLi**, with 40–80 % of each
+embargo-dropped. This was the most important problem the real data surfaced. It is now
+addressed by the **hybrid split (D13)**: Benign keeps the temporal+embargo split, while
+attacks use a group-aware stratified split (whole connections held out, no embargo), so
+dense attacks get non-empty val/test. The hybrid split is validated on synthetic
+fixtures but **has not yet been re-run on the real data** (the archive was deleted); the
+attack rows in the table above will change when it is regenerated.

@@ -17,6 +17,7 @@ assumes **seconds** (the CICIDS2017 flow timeout).
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
@@ -102,6 +103,55 @@ def assign_splits(
         sorted_ts = [records[i][1] for i in order]
         for local, assignment in enumerate(assign_sorted(sorted_ts, config)):
             out[order[local]] = assignment
+    return out
+
+
+def assign_grouped(
+    group_keys: Sequence[Hashable],
+    config: SplitConfig = SplitConfig(),
+) -> list[str]:
+    """Group-aware stratified split: flows sharing a group key stay together.
+
+    For a one-shot attack episode a temporal cut is ill-posed — the whole attack
+    is a single short burst, so there is no "later time" to generalise to, and a
+    120 s embargo around the cuts erases the middle (validation) slice entirely.
+    Instead we keep each connection (``group_key``, e.g. the 5-tuple / Flow ID)
+    intact and spread **whole groups** across train/val/test.
+
+    Groups are ordered by a stable hash of the key — not by time, so no split is
+    biased toward the start or end of the burst, and the result is reproducible
+    without an RNG — then filled by cumulative flow count to hit the train/val
+    fractions. There is **no embargo and no DROP**: keeping each connection whole
+    is exactly what stops a connection fragmented across the flow timeout from
+    landing on both sides of a boundary. Returns a list aligned to ``group_keys``.
+    """
+    n = len(group_keys)
+    if n == 0:
+        return []
+
+    members: dict[Hashable, list[int]] = {}
+    for i, g in enumerate(group_keys):
+        members.setdefault(g, []).append(i)
+
+    ordered = sorted(
+        members,
+        key=lambda g: hashlib.blake2b(repr(g).encode("utf-8"), digest_size=8).digest(),
+    )
+    train_target = n * config.train_frac
+    val_target = n * (config.train_frac + config.val_frac)
+
+    out = [TEST] * n
+    cumulative = 0
+    for g in ordered:
+        if cumulative < train_target:
+            label = TRAIN
+        elif cumulative < val_target:
+            label = VAL
+        else:
+            label = TEST
+        for i in members[g]:
+            out[i] = label
+        cumulative += len(members[g])
     return out
 
 
