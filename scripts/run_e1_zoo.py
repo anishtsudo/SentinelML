@@ -46,14 +46,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--eval-split", default="test")
-    parser.add_argument("--max-train-rows", type=int, default=40000)
+    parser.add_argument(
+        "--max-train-rows",
+        type=int,
+        default=40000,
+        help="subsample the train split to at most this many rows; 0 = use all rows",
+    )
     parser.add_argument("--lr-iters", type=int, default=300)
+    parser.add_argument(
+        "--exclude",
+        default="",
+        help="comma-separated model names to drop (e.g. stdlib_logreg for full-set runs)",
+    )
     parser.add_argument("--json", dest="json_out", default=None)
     args = parser.parse_args(argv)
 
-    train = _subsample(load_split(args.out_dir, "train"), args.max_train_rows)
+    excluded = {name.strip() for name in args.exclude.split(",") if name.strip()}
+    panel = [(name, model) for name, model in build_panel(args.lr_iters) if name not in excluded]
+    if excluded:
+        print(f"excluding: {sorted(excluded)}")
+
+    max_rows = args.max_train_rows if args.max_train_rows > 0 else None
+    train = _subsample(load_split(args.out_dir, "train"), max_rows)
     evaluate = load_split(args.out_dir, args.eval_split)
-    report = run_models(train, evaluate, build_panel(args.lr_iters), eval_split=args.eval_split)
+    report = run_models(train, evaluate, panel, eval_split=args.eval_split)
     print(format_report(report))
     if args.json_out:
         Path(args.json_out).write_text(

@@ -131,11 +131,14 @@ PYTHONPATH=src python scripts/run_e1_zoo.py <out_dir> \
     --max-train-rows 40000 --json results/e1_zoo.json
 ```
 
-On the full 360k-row CICIDS2017 test split, **XGBoost wins** (macro-F1 0.9989,
-attack recall 0.9985); random forest is a close second (0.9972); the tuned
-scikit-learn logistic regression (0.9846) validates the from-scratch stdlib model
-(0.9795); the unsupervised isolation forest trails at 0.60 attack recall. Full
-table in [research/dataset_analysis.md](research/dataset_analysis.md).
+Trained on all 1.09M rows and scored on the full 360k-row CICIDS2017 test split,
+**XGBoost and random forest are tied and near-perfect** (macro-F1 0.9998 / 0.9997);
+the scikit-learn logistic regression plateaus at 0.9831 (it validates the
+from-scratch stdlib model at 0.9795 on a smaller sample); the unsupervised
+isolation forest trails at 0.59 attack recall. Those near-perfect tree scores
+reflect how separable CICIDS2017 is, not real-world accuracy — cross-dataset
+evaluation (E3) is what will test generalisation. Full tables and caveats in
+[research/dataset_analysis.md](research/dataset_analysis.md).
 
 ## C++ builds
 

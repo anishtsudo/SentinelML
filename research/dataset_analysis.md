@@ -394,3 +394,36 @@ on a labelled dataset like this the supervised models are the right tool and one
 anomaly detection is a fallback, not a substitute. Caveats: single deterministic run; 2 %
 train sample (the tree models would likely improve further on the full set); binary task
 only; E2 (multiclass) and E3 (cross-dataset) pending.
+
+### E1 — full training set (all 1,093,627 train rows, 2026-12-25)
+
+Re-ran the supervised panel on the **entire** train split (`--max-train-rows 0
+--exclude stdlib_logreg`; the pure-Python stdlib GD is intractable at this scale). Same
+359,977-row test split. The run took **104 s wall / 607 s user** (multicore) at **5.8 GB
+peak RSS** on the M4 — well within 16 GB, confirming the list-of-lists loader scales to the
+full set.
+
+| model | accuracy | macro-F1 | attack recall | attack precision |
+|---|--:|--:|--:|--:|
+| most_frequent (floor) | 0.7741 | 0.4363 | 0.0000 | 0.0000 |
+| sklearn_logreg | 0.9882 | 0.9831 | 0.9736 | 0.9742 |
+| random_forest | 0.9998 | 0.9997 | 0.9994 | 0.9998 |
+| **xgboost** | 0.9998 | **0.9998** | 0.9995 | 0.9997 |
+| isolation_forest | 0.8525 | 0.7751 | 0.5881 | 0.7094 |
+
+Full-set vs 2 %-sample findings. (1) **The tree models improve with more data** — random
+forest 0.9972 → 0.9997 macro-F1, XGBoost 0.9989 → 0.9998 — and are now **statistically tied
+and near-perfect** (XGBoost edges macro-F1/recall by ~1e-4; random forest edges precision).
+Either is a fine C++-engine target; XGBoost stays the pick on a hair. (2) The **linear model
+plateaus** (sklearn_logreg 0.9846 → 0.9831): logistic regression has already extracted what a
+linear boundary can, so 25× more data does not help it. (3) The **unsupervised detector does
+not benefit** (isolation_forest 0.7833 → 0.7751, recall ~0.59): more benign training data does
+not teach a one-class model to recognise attacks it has never seen.
+
+**Honest caveat on the near-perfect scores.** 0.9997–0.9998 macro-F1 is suspiciously high and
+is largely a property of **CICIDS2017, not of the models**: its flow features are highly
+separable and several attack classes are trivially distinguishable, a well-known criticism of
+the dataset. These numbers should be read as "the models fit this dataset essentially
+perfectly," not as a claim of real-world intrusion-detection accuracy — which is precisely why
+**E3 (cross-dataset evaluation on UNSW-NB15)** is the experiment that actually tests
+generalisation.

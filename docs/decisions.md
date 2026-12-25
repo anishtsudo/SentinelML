@@ -194,3 +194,18 @@ forest) is a fallback, not the primary approach** on this labelled dataset — b
 only training recovers only ~60 % of attacks. Caveat: 2 % train sample; the tree
 models would likely improve on the full train set, which is now feasible under the
 installed stack and worth a follow-up run before locking the C++ target model.
+
+## D18 — Full-train E1: tree models near-perfect, XGBoost ≈ random forest, dataset-easiness caveat
+Re-ran the supervised zoo on all 1,093,627 train rows (`scripts/run_e1_zoo.py
+--max-train-rows 0 --exclude stdlib_logreg`; results/e1_zoo_full.json). ~104 s wall /
+5.8 GB peak RSS on the M4. Macro-F1 / attack-recall: XGBoost 0.9998 / 0.9995, random
+forest 0.9997 / 0.9994, sklearn LR 0.9831 / 0.9736, isolation forest 0.7751 / 0.5881.
+
+Conclusions: (1) the tree models gain from the full set (RF +0.0025, XGB +0.0009 macro-F1
+over the 2 % sample) and are now **statistically tied** — XGBoost remains the C++-engine
+target but only on a hair; random forest is an equally defensible choice. (2) The linear
+model has plateaued (more data does not move it), and the unsupervised detector does not
+improve either. (3) **The near-perfect scores are a property of CICIDS2017, not evidence of
+real-world accuracy** — its flows are highly separable. This reframes the remaining work:
+E3 (cross-dataset on UNSW-NB15) is the experiment that actually tests generalisation, and is
+now the priority over further tuning on CICIDS2017.
