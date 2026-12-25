@@ -552,3 +552,81 @@ moved by 0.0004 at most, and XGBoost and random forest were unaffected.
 Reproduce with `scripts/run_e5_cross.py` (table; `--drop` for the ablations, `--seed` for the
 split seeds) and `scripts/diagnose_e5.py` (everything under "Why it fails", the
 rank-normalised row and the SYN-less flows).
+
+## E3 — attack families the detector never saw (2026-12-25)
+
+**The detector reliably recognises only lookalikes of attacks it knows.** For each family, every
+flow of that family was removed from training, and the model was then asked to flag it
+(`scripts/run_e3_unseen.py`). A control model trained on everything was scored on the same
+flows. Thresholds come from benign validation flows only.
+
+XGBoost, share of each family caught (%):
+
+| family | flows | trained on it, default cut-off | never seen, default cut-off | never seen, 1 % false alarms |
+|---|--:|--:|--:|--:|
+| DDoS | 95,144 | 100.0 | 99.9 | 100.0 |
+| DoS | 177,506 | 100.0 | 52.7 | 96.8 |
+| WebAttack | 2,056 | 99.0 | 15.3 | 96.5 |
+| PortScan | 123,056 | 99.9 | 32.4 | 95.9 |
+| BruteForce | 6,972 | 100.0 | 8.7 | 100.0 |
+| Bot | 1,934 | 100.0 | 51.8 | 88.2 |
+| Infiltration | 81 | 85.7 | 18.5 | 64.2 |
+| Heartbleed | 11 | no test flows | 0.0 | 100.0 |
+
+"Never seen" uses every flow of the family; "trained on it" uses the test split. Infiltration and
+Heartbleed are too small to support a conclusion.
+
+**1. At its default cut-off the detector misses 47 to 91 % of a new attack** in the larger families,
+DDoS excepted. The random forest is worse: it catches 0.0 % of DoS and 0.1 % of port scans and brute
+force. That cut-off flags fewer than 1 in 10,000 benign flows, so there is room to loosen it. Setting
+the threshold for 1 % false alarms (about 2,100 to 2,400 of the 278,646 benign test flows) recovers
+most of what was missed.
+
+**2. Some of that recovery is not dependable.** The same 1 % column under changes that should not
+matter if the model had learned what an attack is:
+
+| XGBoost variant | DDoS | DoS | WebAttack | PortScan | BruteForce | Bot |
+|---|--:|--:|--:|--:|--:|--:|
+| as above | 100.0 | 96.8 | 96.5 | 95.9 | 100.0 | 88.2 |
+| refitted on 5 random halves (min–max) | 100–100 | 96–99 | 95–98 | 92–96 | **39–100** | 96–97 |
+| without machine fingerprints (window sizes, header lengths) | 100.0 | 94.1 | 92.7 | 91.1 | 99.0 | 88.1 |
+| also without port and reset-flag features | 100.0 | 96.6 | 94.0 | 93.4 | **15.8** | 67.7 |
+| failed attempts removed | 100.0 | 98.4 | 100.0 | **4.2** | 78.8 | 98.0 |
+| failed attempts counted as benign | 100.0 | 98.2 | 58.4 | **3.9** | **32.3** | 91.6 |
+
+- *DDoS and DoS hold in every variant*, because each is a lookalike of the other: trained on DoS alone
+  the model catches 100 % of DDoS, and on DDoS alone 94 % of DoS. In the same way DoS alone covers
+  web attacks (99.6 %) and port scans alone cover Bot (98 %).
+- *Port scans are caught for the wrong reason.* 99 % of scan flows are empty connections. Our labels
+  count failed attempts as attacks (D10), so other families teach the model that an empty connection
+  is an attack: trained on nothing but benign traffic and 49 Infiltration flows, it catches 93 % of
+  scans. Take the failed attempts away and it catches 4 % (4 to 78 % over five refits, median 4 %);
+  the random forest drops from 98 % to 43 %.
+- *Brute force has no lookalike.* No single other family teaches the model to catch more than 58 % of
+  it. The 100 % rests on the port and reset-flag features and swings between refits.
+- *It is not simply recognising the attacker's machine.* All attacks came from a few hosts, yet
+  removing the features that fingerprint a host changes little at 1 % false alarms. It matters more at
+  the default cut-off (DoS 53 % to 19 %, port scans 32 % to 0.2 %), and timing could still identify a
+  host, so this is not fully excluded.
+
+**3. Most of our "web attacks" are empty.** In 1,866 of 2,056 WebAttack flows the attacker sent no
+payload. The dataset's authors label those "Attempted" and recommend treating them as benign. The
+last two rows of the WebAttack column rest on the other 190.
+
+**4. Other models.** The random forest agrees with XGBoost at 1 % false alarms (93 to 100 % on the
+six larger families). Logistic regression misses unseen brute force (0 %) and web attacks (0.2 %), but
+it catches only 57 % and 1 % of them even when trained on them. The isolation forest, which never sees
+attack labels, catches at most 2.3 % of any larger family at 1 % false alarms, so attack labels help
+even against attacks they do not cover.
+
+**Limits.**
+- Everything here is one network. E5 shows the detector does not carry over to another, and the 1 %
+  threshold is only 1 % on the network it was set on.
+- A 0.1 % false-alarm budget is not reported as a headline because it is unstable: web attacks ranged
+  from 19 % to 81 % over the five refits.
+- "Failed attempt" here means no attacker payload, which is one of the authors' seven categories. The
+  others need columns that our processed data does not keep, so some failed attempts remain.
+- MLP is not included yet.
+
+Reproduce with `scripts/run_e3_unseen.py`: `--drop`, `--attempts`, `--repeats 5 --train-fraction 0.5`
+and `--pairs` give the variants above.
