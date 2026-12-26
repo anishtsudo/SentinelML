@@ -19,7 +19,8 @@ attack class, the standard way an anomaly detector is used for intrusion detecti
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -206,8 +207,9 @@ class MLP:
     Inputs are standardised on the training rows and clipped at 10 standard deviations.
     Without the clip a few rows would dominate: 49 of the 83 features have values beyond
     20 standard deviations, up to 975. It also limits how far traffic unlike the training
-    data can push a score. ``log_inputs`` takes a signed log first, the usual remedy for
-    such tails, but it did not help here (decisions D26). Missing values become the mean.
+    data can push a score. Missing values become the mean. ``log_inputs`` takes a signed
+    log first, the usual remedy for such tails. It is off because it did not help on known
+    attacks, which the defaults are tuned on, but it helps a lot on unseen ones (D26).
 
     There is no early stopping. scikit-learn's version holds out random training rows,
     and near-copies of those (same attack run, seconds apart) would stay in the part it
@@ -363,16 +365,19 @@ class IsolationForest:
         return -self._model.score_samples(_as_matrix(X))
 
 
-def detection_panel(seed: int = 0) -> dict[str, Callable[[], ScoringModel]]:
+def detection_panel(
+    seed: int = 0, mlp: Mapping[str, Any] | None = None
+) -> dict[str, Callable[[], ScoringModel]]:
     """Builders for the detectors E1, E3 and E5 compare, with E1's settings.
 
     ``seed`` changes the models that train randomly. XGBoost (as configured) and
-    logistic regression are deterministic and ignore it.
+    logistic regression are deterministic and ignore it. ``mlp`` overrides settings of
+    the neural network, to test whether a result depends on them.
     """
     return {
         "xgboost": lambda: XGBoost(n_estimators=200, max_depth=6),
         "random_forest": lambda: RandomForest(n_estimators=100, random_state=seed),
         "sklearn_logreg": SklearnLogisticRegression,
-        "mlp": lambda: MLP(random_state=seed),
+        "mlp": lambda: MLP(random_state=seed, **(mlp or {})),
         "isolation_forest": lambda: IsolationForest(random_state=seed),
     }

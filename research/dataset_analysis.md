@@ -428,13 +428,54 @@ perfectly," not as a claim of real-world intrusion-detection accuracy — which 
 **E5 (cross-dataset evaluation on UNSW-NB15)** is the experiment that actually tests
 generalisation.
 
+### E1 — with the neural network, on the plan's metrics (2026-12-25)
+
+**The neural network (MLP) comes close to the trees on known attacks but does not beat them, and it
+costs more.** `scripts/run_e1_scores.py` trains each model on the full train split and adds what the
+tables above lack: PR-AUC (the plan's primary metric), detection within a fixed false-alarm budget,
+with the threshold set on benign validation flows, and cost. MLP values are the median of five
+training seeds, with the range in brackets; the other models were run once.
+
+| model | attacks missed, of 81,331 | false alarms, of 278,646 | PR-AUC | caught at 0.1 % budget | at 1 % budget |
+|---|--:|--:|--:|--:|--:|
+| **xgboost** | 38 | 24 | 0.99999 | 99.99 % | 100.00 % |
+| random_forest | 49 | 17 | 0.99998 | 99.96 % | 100.00 % |
+| mlp | 68 (41–87) | 45 (29–210) | 0.99994 (0.99993–0.99995) | 99.95 % (99.91–99.97) | 99.99 % (99.98–99.99) |
+| sklearn_logreg | 2,150 | 2,095 | 0.99144 | **6.17 %** | 97.30 % |
+| isolation_forest | 33,497 | 19,595 | 0.56147 | 0.00 % | 0.35 % |
+
+The two count columns use each model's own cut-off. The MLP's macro-F1 there is 0.9996
+(0.9990–0.9996).
+
+| model | training | scoring 359,977 flows |
+|---|--:|--:|
+| xgboost | 5.7 s | 0.09 s |
+| random_forest | 60.2 s | 0.31 s |
+| mlp | 101.4 s | 0.31 s |
+| sklearn_logreg | 11.7 s | 0.15 s |
+| isolation_forest | 5.4 s | 0.77 s |
+
+Python on an otherwise idle machine, each library with its default threads. Training was timed once,
+scoring is the median of five passes.
+
+- *XGBoost made fewer mistakes of both kinds than each of the five MLP runs*, although only the MLP
+  had its settings tuned (D26). It also trains 18 times as fast and scores more than three times as
+  fast.
+- *A strict false-alarm budget exposes logistic regression.* Its own cut-off catches 97 % of attacks
+  at 0.75 % false alarms, but held to 0.1 % it catches 6 %, because some normal traffic scores higher
+  than most attacks. Macro-F1 (0.983) does not show this.
+- *Scores this close to perfect cannot choose between models.* The top three are within 0.00005
+  PR-AUC of each other, yet they behave very differently on attacks they were not trained on (E3,
+  finding 5).
+
 ## E2 — coarse attack-family multiclass (2026-12-25)
 
 E1 asks "attack or not"; E2 asks "which family". Canonical labels are collapsed to
 nine families (`dataset.to_family`, taxonomy in decisions D19): Benign, Bot,
 BruteForce, DDoS, DoS, Heartbleed, Infiltration, PortScan, WebAttack. Multiclass-
 capable panel only (`scripts/run_e2_zoo.py`): majority floor, scikit-learn logistic
-regression, random forest, XGBoost. Trained on all 1,093,627 rows, scored on the full
+regression, random forest, XGBoost, and a small neural network (MLP), added later as the
+median of five training seeds. Trained on all 1,093,627 rows, scored on the full
 359,977-row test split (163 s wall / 5.5 GB peak RSS).
 
 | model | accuracy | macro-F1 | weighted-F1 |
@@ -443,20 +484,21 @@ regression, random forest, XGBoost. Trained on all 1,093,627 rows, scored on the
 | sklearn_logreg | 0.9927 | 0.6050 | 0.9918 |
 | random_forest | 0.9998 | **0.8736** | 0.9998 |
 | xgboost | 0.9998 | **0.8736** | 0.9998 |
+| mlp (range over 5 seeds) | 0.9997 | 0.8693 (0.8627–0.8731) | 0.9997 |
 
 Per-family recall (full-train):
 
-| family | test support | sklearn_logreg | random_forest | xgboost |
-|---|--:|--:|--:|--:|
-| Benign | 278,646 | 0.9953 | 0.9999 | 0.9999 |
-| Bot | 386 | 0.0207 | 0.9922 | 1.0000 |
-| BruteForce | 1,393 | 0.9835 | 1.0000 | 1.0000 |
-| DDoS | 19,028 | 0.9997 | 1.0000 | 1.0000 |
-| DoS | 35,489 | 0.9924 | 0.9999 | 0.9999 |
-| Heartbleed | 0 | — | — | — |
-| Infiltration | 14 | 0.3571 | 0.7857 | 0.7857 |
-| PortScan | 24,611 | 0.9905 | 0.9988 | 0.9987 |
-| WebAttack | 410 | 0.0463 | 0.9756 | 0.9829 |
+| family | test support | sklearn_logreg | random_forest | xgboost | mlp |
+|---|--:|--:|--:|--:|--:|
+| Benign | 278,646 | 0.9953 | 0.9999 | 0.9999 | 0.9999 |
+| Bot | 386 | 0.0207 | 0.9922 | 1.0000 | 0.9974 |
+| BruteForce | 1,393 | 0.9835 | 1.0000 | 1.0000 | 0.9971 |
+| DDoS | 19,028 | 0.9997 | 1.0000 | 1.0000 | 1.0000 |
+| DoS | 35,489 | 0.9924 | 0.9999 | 0.9999 | 0.9999 |
+| Heartbleed | 0 | — | — | — | — |
+| Infiltration | 14 | 0.3571 | 0.7857 | 0.7857 | 0.7857 |
+| PortScan | 24,611 | 0.9905 | 0.9988 | 0.9987 | 0.9985 |
+| WebAttack | 410 | 0.0463 | 0.9756 | 0.9829 | 0.9683 |
 
 Findings. (1) **Accuracy/weighted-F1 stay ~0.99 but macro-F1 collapses** (XGBoost 0.9998
 binary → 0.8736 here): the headline binary near-perfection hides that naming the family is
@@ -464,7 +506,9 @@ genuinely harder, and macro-F1 — which weights every family equally — expose
 whole point of E2. (2) **Trees dominate the minority families where the linear model fails
 outright**: Bot (sklearn LR 0.02 recall vs trees 0.99–1.0) and WebAttack (0.05 vs 0.98) are
 non-linearly separable; the linear model's 0.605 macro-F1 is almost entirely minority-class
-misses. (3) **Random forest and XGBoost are exactly tied again** (0.8736), consistent with
+misses. The MLP finds them too (0.997 and 0.968), so what logistic regression lacks is
+non-linearity rather than trees in particular; its macro-F1 is slightly below the trees' in all
+five runs. (3) **Random forest and XGBoost are exactly tied again** (0.8736), consistent with
 E1 full-train. (4) **The macro-F1 ceiling is structural, not model-limited**: Heartbleed has
 **zero test instances** (only 11 exist dataset-wide; the D13 temporal/group split placed none
 in test), so its F1 is 0 for every model and caps macro-F1 at 8/9 ≈ 0.889. The trees at
@@ -487,8 +531,10 @@ directly (`scripts/run_e5_cross.py`).
 | xgboost | 1.0000 | 0.9944 | **0.697** | **0.388** |
 | random_forest | 1.0000 | 0.9937 | **0.475** | **0.279** |
 | sklearn_logreg | 0.9976 | 0.9876 | **0.426** | **0.209** |
+| mlp (range over 3 seeds) | 1.0000 | 0.993 | **0.567** (0.477–0.645) | **0.326** (0.182–0.326) |
 
-ROC-AUC; 0.5 is random guessing. With the alert threshold set for 1 % false positives on the
+ROC-AUC; 0.5 is random guessing. The MLP does not transfer either, and how badly it fails
+depends on the training seed. With the alert threshold set for 1 % false positives on the
 training network, XGBoost trained on CICIDS2017 flags 71 % of UNSW attacks but also **38 % of
 benign flows**. Retuning the threshold does not rescue it: at 1 % false positives on UNSW it
 catches 0.07 % of attacks. No attack class transfers well (per-class AUC 0.64 to 0.76).
@@ -621,14 +667,44 @@ it catches only 57 % and 1 % of them even when trained on them. The isolation fo
 attack labels, catches at most 2.3 % of any larger family at 1 % false alarms, so attack labels help
 even against attacks they do not cover.
 
+**5. The neural network (MLP) is weaker here than the trees, and how much weaker depends on settings
+that look equal on known attacks.** Trained on a family it catches 94 to 100 % of it, much like the
+trees. Share caught at 1 % false alarms when it never saw the family (%, median and range over five
+training seeds as tuned, three for the other settings):
+
+| model | DDoS | DoS | WebAttack | PortScan | BruteForce | Bot |
+|---|--:|--:|--:|--:|--:|--:|
+| XGBoost | 100.0 | 96.8 | 96.5 | 95.9 | 100.0 | 88.2 |
+| random forest | 100.0 | 96.8 | 92.9 | 97.8 | 100.0 | 100.0 |
+| MLP **as tuned (D26)**: 256 + 128 units, plain inputs, 30 passes | 99.9 (98.3–100.0) | 61.7 (32.3–70.7) | 3.9 (3.4–91.3) | 53.3 (37.0–61.4) | 0.5 (0.4–0.6) | 53.6 (53.6–53.6) |
+| MLP, 64 + 32, plain, 10 | 99.9 (99.8–100.0) | 84.9 (84.8–85.4) | 39.5 (3.4–90.7) | 55.1 (40.4–62.0) | 0.3 (0.2–0.4) | 53.6 (53.6–53.6) |
+| MLP, 64 + 32, plain, 30 | 99.9 (99.6–99.9) | 78.1 (71.2–87.8) | 3.6 (1.8–4.0) | 47.8 (38.0–56.2) | 0.3 (0.2–0.4) | 53.6 (53.6–53.6) |
+| MLP, 256 + 128, log inputs, 10 | 100.0 (100.0–100.0) | 91.7 (83.5–93.7) | 93.2 (91.4–96.2) | 67.2 (50.0–85.3) | 97.6 (61.6–99.3) | 53.3 (53.1–53.5) |
+| MLP, 64 + 32, log, 10 | 100.0 (100.0–100.0) | 66.8 (49.8–93.4) | 91.5 (91.3–91.9) | 82.9 (80.7–84.4) | 93.2 (77.3–99.6) | 53.6 (53.1–62.0) |
+| MLP, 64 + 32, log, 30 | 100.0 (100.0–100.0) | 78.1 (65.1–90.1) | 91.3 (90.4–91.7) | 84.8 (72.7–88.2) | 60.9 (60.1–99.2) | 53.6 (53.0–53.6) |
+
+- *The input scaling decides brute force and web attacks.* With a signed log on the inputs, each of
+  nine runs catches 60 to 100 % of unseen brute force and 90 to 96 % of unseen web attacks. Without it,
+  none of eleven runs catches even 1 % of the brute force, and web attacks swing between 2 and 91 % with
+  the training seed. On known attacks the two differ by about 0.0001 PR-AUC at most, so tuning on
+  validation data (D26) could not see this and picked the one that is worse here. A likely reason:
+  without the log, a few extreme values stretch the scale so far that ordinary flows look alike.
+- *Even with the log, XGBoost stays ahead on DoS, port scans and Bot.* On those three its worst refit on
+  half the data (finding 2) beats the MLP's best run. On brute force and web attacks an MLP with log
+  inputs falls within XGBoost's own spread between refits.
+- *Part of what the MLP catches is empty connections.* In 19 of 20 runs it flags none of the 736 Bot
+  flows that carry an attacker payload (XGBoost: 91 %). Of the 190 such web attacks no setting catches
+  more than 27 % in its median run (XGBoost: 63 %).
+- *The other settings are diagnosis, not a recommendation.* They were scored on the same flows as the
+  main result, so adopting the best row would be tuning on test data.
+
 **Limits.**
-- Everything here is one network. E5 shows the detector does not carry over to another, and the 1 %
-  threshold is only 1 % on the network it was set on.
+- Everything here was recorded on one computer network. E5 shows the detector does not carry over to
+  another, and the 1 % threshold is only 1 % on the network it was set on.
 - A 0.1 % false-alarm budget is not reported as a headline because it is unstable: web attacks ranged
   from 19 % to 81 % over the five refits.
 - "Failed attempt" here means no attacker payload, which is one of the authors' seven categories. The
   others need columns that our processed data does not keep, so some failed attempts remain.
-- MLP is not included yet.
 
-Reproduce with `scripts/run_e3_unseen.py`: `--drop`, `--attempts`, `--repeats 5 --train-fraction 0.5`
-and `--pairs` give the variants above.
+Reproduce with `scripts/run_e3_unseen.py`: `--drop`, `--attempts`, `--repeats 5 --train-fraction 0.5`,
+`--pairs`, `--models mlp --repeats 5 --jobs 5` and `--mlp` give the variants above.

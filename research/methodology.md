@@ -97,9 +97,9 @@ attack class in the wild". E3 and the cross-dataset experiment cover the latter.
 
 | ID | Experiment | Split | Models | Question |
 |---|---|---|---|---|
-| **E1** | **Primary detection benchmark** | Temporal block per episode | LR, RF, XGBoost, MLP | Which model detects known attacks best, and at what cost? |
+| **E1** | **Primary detection benchmark** | Temporal block per episode | LR, RF, XGBoost, MLP | Which model detects known attacks best, and at what cost? **Run 2026-12-25: XGBoost, which is also the cheapest of the accurate ones** (dataset_analysis.md) |
 | E2 | Literature reference | Random stratified 60/20/20 | Same as E1 | How much does random splitting inflate results? (The E2 − E1 gap is a finding). **Not run**: the "E2" in dataset_analysis.md is the attack-family task |
-| E3 | Unseen-attack generalisation | Leave-one-family-out on E1's splits | Binary RF / XGBoost / MLP | Does a supervised model flag attack families it never saw? **Run 2026-12-25 without the MLP: reliably only lookalikes of known ones** (dataset_analysis.md) |
+| E3 | Unseen-attack generalisation | Leave-one-family-out on E1's splits | Binary RF / XGBoost / MLP | Does a supervised model flag attack families it never saw? **Run 2026-12-25: reliably only lookalikes of known ones, and the MLP far fewer than the trees** (dataset_analysis.md) |
 | E4 | Anomaly detection | Train on benign only (Monday + benign train blocks); test on E1 test | Isolation Forest, autoencoder | How do unsupervised detectors compare, without attack labels? |
 | E5 | Cross-dataset | Train CICIDS2017, test UNSW-NB15 (and reverse) | Best of E1 | Do models generalise across networks? **Run 2026-12-25: they do not** (dataset_analysis.md) |
 | E6 | Feature ablations | E1 | Best of E1 | ± Destination Port; ± fingerprint-like features (Init Win bytes, header lengths) |
@@ -257,7 +257,8 @@ The policy is finalised after profiling. Proposed:
    "not applicable"). Sentinels get the same value-plus-indicator treatment.
 6. LR, MLP and autoencoder use a scaler fitted on the training split only. Heavy
    tails such as byte counts may need `log1p` first; decide after profiling. *Decided
-   for the MLP on validation data:* clipping at 10 standard deviations, no log (D26).
+   for the MLP on validation data:* clipping at 10 standard deviations, no log. That is
+   right for known attacks only; on unseen ones the log is much better (D26).
 
 ### 3.7 Duplicates
 

@@ -23,6 +23,8 @@ from sentinelml.models.scoring import (
     operating_thresholds,
 )
 
+SCORE_PASSES = 5
+
 
 @dataclass(frozen=True)
 class ScoredModel:
@@ -35,7 +37,7 @@ class ScoredModel:
     recall: dict[str, float]  # share of attacks caught, by operating point
     benign_fpr: dict[str, float]  # share of benign flows flagged, by operating point
     fit_seconds: float
-    score_seconds: float  # the whole test split, in Python
+    score_seconds: float  # the whole test split, in Python; median of SCORE_PASSES
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -61,9 +63,12 @@ def score_models(
         model = build()
         start = time.perf_counter()
         model.fit(train.X, binary_labels(train.y))
-        fitted = time.perf_counter()
-        scores = model.attack_scores(test.X)
-        done = time.perf_counter()
+        fit_seconds = time.perf_counter() - start
+        passes = []
+        for _ in range(SCORE_PASSES):
+            start = time.perf_counter()
+            scores = model.attack_scores(test.X)
+            passes.append(time.perf_counter() - start)
 
         thresholds = operating_thresholds(model, val.X, val.y)
         flagged = {point: scores > threshold for point, threshold in thresholds.items()}
@@ -75,11 +80,11 @@ def score_models(
                 macro_f1=float(f1_score(is_attack, flagged["default"], average="macro")),
                 recall={point: float(f[is_attack].mean()) for point, f in flagged.items()},
                 benign_fpr={point: float(f[~is_attack].mean()) for point, f in flagged.items()},
-                fit_seconds=fitted - start,
-                score_seconds=done - fitted,
+                fit_seconds=fit_seconds,
+                score_seconds=float(np.median(passes)),
             )
         )
-        log(f"{name}, seed {seed}: fitted in {fitted - start:.1f} s")
+        log(f"{name}, seed {seed}: fitted in {fit_seconds:.1f} s")
     return results
 
 

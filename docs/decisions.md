@@ -392,7 +392,7 @@ Verified on the full test split (`scripts/check_tree_parity.py`, which now compa
 three settings the engine and XGBoost make the same decision on all 359,977 rows, with log-odds within
 4e-6 of each other. Retraining gave a byte-identical XGBoost model, so only the threshold changed.
 
-## D26 — The neural network (MLP): settings and inputs
+## D26 — The neural network (MLP): settings, and why it is not the detector
 The last model on the Phase 3 list: a small feed-forward network behind the same interface as the
 others (`MLP` in `sentinelml.models.zoo`), so every experiment can run it.
 
@@ -418,8 +418,9 @@ others (`MLP` in `sentinelml.models.zoo`), so every experiment can run it.
    any comparison the network has had the extra help.
 3. **Inputs are standardised on the training rows and clipped at 10 standard deviations, without a
    log.** The plan expected heavy tails to need one, and they are heavy: 49 of the 83 features have
-   values more than 20 standard deviations out, the furthest at 975. Clipping alone was enough. It
-   changes at least one value in 3 % of flows.
+   values more than 20 standard deviations out, the furthest at 975. On known attacks clipping alone
+   was enough, and it changes at least one value in 3 % of flows. On unseen attacks the log turned
+   out to matter a great deal (item 8).
 4. **Protocol is not one-hot encoded**, which the plan called for. TCP and UDP are 99.9 % of training
    flows, and for two values one number carries what two indicator columns would.
 5. **No early stopping.** scikit-learn's version holds out random training rows, and near-copies of
@@ -427,3 +428,23 @@ others (`MLP` in `sentinelml.models.zoo`), so every experiment can run it.
 6. **Each pass must reshuffle the rows, and by default it did not.** scikit-learn restarts an integer
    seed on every `partial_fit` call, so all passes after the first used one order. Found in review
    before any result was read, fixed by passing a generator, and covered by a test.
+7. **XGBoost stays the detector, and the MLP is not ported to the C++ engine.** On the same data
+   (research/dataset_analysis.md):
+
+   | | XGBoost | MLP (median over seeds) |
+   |---|--:|--:|
+   | known attacks: missed + false alarms (E1) | 38 + 24 | 68 + 45 |
+   | naming the family: macro-F1 (E2) | 0.8736 | 0.8693 |
+   | unseen families caught at 1 % false alarms, DDoS excepted (E3) | 88 to 100 % | 0.5 to 62 % (53 to 98 % with the best log-input setting) |
+   | other network: ROC-AUC, CIC → UNSW / UNSW → CIC (E5) | 0.697 / 0.388 | 0.567 / 0.326 |
+   | training / scoring the test split, in Python | 5.7 s / 0.09 s | 101 s / 0.31 s |
+
+8. **Tuning on known attacks cannot choose a model for new ones.** Item 2 compared settings by PR-AUC
+   on known attacks, where plain and log inputs differ by about 0.0001 at most. On brute force it had
+   never seen, the MLP catches under 1 % with plain inputs and 60 to 100 % with the log
+   (research/dataset_analysis.md, E3 finding 5). So the rule picked the setting that is worse at new
+   attacks, by a margin smaller than the spread between seeds. Even with the log it stays clearly
+   behind XGBoost on DoS, port scans and Bot. The defaults stay as item 2 chose them, because switching
+   on the strength of E3 would be tuning on test data. Choosing a model for unseen attacks needs its
+   own procedure: leave families out and score validation data. That applies to XGBoost too, whose
+   settings were never tuned for anything.

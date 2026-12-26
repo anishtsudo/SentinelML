@@ -17,7 +17,7 @@ Apple clang 21, Python 3.12. Run `python -m sentinelml.env` for the full report.
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
 | 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest, materialize; 131 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed float32 materialization ready |
-| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | in progress — E1 (binary) and E2 (attack family) run on the full CICIDS2017 split: XGBoost macro-F1 0.9998 binary, 0.8736 by family — see [research/dataset_analysis.md](research/dataset_analysis.md). E5 (cross-dataset) run against UNSW-NB15: the detector does **not** transfer (ROC-AUC 1.00 → 0.70). E3 (unseen attack families): reliably catches only lookalikes of known attacks. Remaining: MLP |
+| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | all models in — XGBoost is the detector: macro-F1 0.9998 benign vs attack (E1) and 0.8736 by attack family (E2), ahead of the neural network, slightly on known attacks and clearly on unseen ones — see [research/dataset_analysis.md](research/dataset_analysis.md). It does **not** transfer to another network (E5, ROC-AUC 1.00 → 0.70) and reliably catches only lookalikes of attacks it knows (E3). Planned but not run: autoencoder (E4), random-split reference, feature ablations (E6) |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | in progress — linear (`.slm`, NEON) and XGBoost (`.stm`) models served through one batched, multi-threaded engine; XGBoost output matches the original on all 359,977 test rows (0 label differences); trees scored 16 rows in lockstep, branch-free; alert threshold stored in the model file and set from normal traffic |
 | 5 | Benchmarking framework | in progress — `sentinel_bench` thread scaling plus Python and XGBoost baselines. 8 threads: linear ~294 M rows/s, XGBoost ~10.8 M rows/s, ~2.3× faster than XGBoost's own predictor — see [docs/benchmarks.md](docs/benchmarks.md) |
 | 6 | Streaming replay prototype | in progress — `sentinel_stream` replays micro-batch ticks with per-tick latency and optional pacing. Median for a 1,024-flow tick: linear ~5 µs (1 thread), XGBoost ~140 µs (4 threads) — see [docs/benchmarks.md](docs/benchmarks.md) |
@@ -151,12 +151,13 @@ PYTHONPATH=src python scripts/run_e3_unseen.py <out_dir> --models mlp --repeats 
 **E1 (binary), full 1.09M-row train / 360k-row test:** XGBoost and random forest are
 nearly equal and near-perfect (macro-F1 0.9998 / 0.9997); scikit-learn logistic regression
 plateaus at 0.9831 (validating the from-scratch stdlib model at 0.9795); the
-isolation forest trails at 0.59 attack recall.
+isolation forest trails at 0.59 attack recall. A small neural network (MLP) comes close at 0.9996,
+but makes about twice as many mistakes as XGBoost and takes 18 times as long to train.
 
 **E2 (coarse family):** accuracy stays 0.9998 but macro-F1 drops to **0.8736** for
-both trees — naming the family is genuinely harder. The linear model collapses on
-minority families (Bot 0.02, WebAttack 0.05 recall) where the trees reach 0.98–1.0,
-which is the real argument for tree models. (Nine in ten WebAttack flows are failed
+both trees (MLP 0.8693) — naming the family is genuinely harder. The linear model collapses
+on minority families (Bot 0.02, WebAttack 0.05 recall) where the trees reach 0.98–1.0 and
+the MLP 0.97–1.0, which is the argument for a non-linear model. (Nine in ten WebAttack flows are failed
 attempts that sent no data. We count those as attacks; the dataset's authors do not.)
 Macro-F1 is capped at 8/9 ≈ 0.889 because Heartbleed has zero test support under the
 D13 split.
@@ -175,7 +176,10 @@ false alarms raises that to 88 to 100 %, but only part of it is dependable: port
 from 96 % to 4 % once other attacks' failed attempts are removed from training, and brute force
 swings between 39 % and 100 % from one refit to the next. The exported model uses the 1 % setting,
 which costs 2,346 false alarms on the test split instead of 24; `--false-alarms` changes it when
-exporting, `--alert-above` when scoring ([decisions D25](docs/decisions.md)).
+exporting, `--alert-above` when scoring ([decisions D25](docs/decisions.md)). The MLP, nearly as good
+on known attacks, catches 0.5 to 62 % of those same families at 1 % false alarms. Log-scaled inputs
+close most of that gap for brute force and web attacks but not for DoS, port scans and Bot, so
+XGBoost stays the detector ([D26](docs/decisions.md)).
 
 Full tables and caveats in [research/dataset_analysis.md](research/dataset_analysis.md).
 

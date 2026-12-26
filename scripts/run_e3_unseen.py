@@ -10,6 +10,7 @@ Variants:
     --families PortScan,BruteForce         hold out only these
     --repeats 5 --train-fraction 0.5       refit on random halves (stability)
     --models mlp --repeats 5 --jobs 4      five training seeds, four at a time
+    --mlp '{"epochs": 10}'                 other settings for the neural network
     --pairs                                train on one family at a time instead
 """
 
@@ -74,7 +75,7 @@ def run_repeat(args: argparse.Namespace, features: list[str], seed: int) -> list
         for name, table in load_tables(args.cic_dir).items()
     }
     keep = np.random.default_rng(seed).random(len(splits["train"].y)) < args.train_fraction
-    panel = detection_panel(seed)
+    panel = detection_panel(seed, args.mlp)
     return run_unseen(
         splits,
         {name: panel[name] for name in args.models.split(",")},
@@ -97,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--jobs", type=int, default=1, help="repeats to run at the same time")
     parser.add_argument("--train-fraction", type=float, default=1.0)
+    parser.add_argument("--mlp", type=json.loads, default={}, help="JSON; see zoo.MLP")
     parser.add_argument("--pairs", action="store_true")
     parser.add_argument("--json", dest="json_out", type=Path)
     args = parser.parse_args(argv)
@@ -115,12 +117,13 @@ def main(argv: list[str] | None = None) -> int:
         "experiment": "E3",
         "dropped": sorted(dropped),
         "attempts": args.attempts,
+        "mlp": args.mlp,
     }
 
     if args.pairs:
         matrices = {}
         for name in args.models.split(","):
-            build = detection_panel()[name]
+            build = detection_panel(0, args.mlp)[name]
             matrices[name] = run_pairs(splits, build, features=features, log=log)
             print(f"{name}\n{format_pairs(matrices[name])}\n")
         payload["pairs"] = matrices

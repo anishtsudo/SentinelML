@@ -65,6 +65,12 @@ def test_only_the_seed_makes_runs_differ() -> None:
     assert [m.random_state for m in built] == [0, 7]
 
 
+def test_panel_can_override_the_networks_settings() -> None:
+    model = detection_panel(3, {"hidden": [8], "log_inputs": True})["mlp"]()
+    assert (model.random_state, model.hidden, model.log_inputs) == (3, [8], True)
+    assert model.epochs == MLP().epochs
+
+
 def test_awkward_values_give_finite_scores() -> None:
     X, y = _flows()
     X[:, 3] = 7.0  # constant column
