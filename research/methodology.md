@@ -233,7 +233,8 @@ model-ready float32 matrices (built on demand, train/val/test)
 - CICFlowMeter's behavioural features are all numeric.
 - **Protocol** (TCP/UDP/other) is the only behavioural categorical:
   - raw integer code for tree models;
-  - one-hot encoding for LR and MLP.
+  - one-hot encoding for LR and MLP. *Not done:* TCP and UDP are 99.9 % of training
+    flows, and for two values one number carries what two indicator columns would (D26).
 - **Destination port** is excluded from the primary feature set (dataset_analysis
   §5.4) and tested in ablation E6.
 - IPs, flow ID, source port and timestamp: metadata only.
@@ -255,7 +256,8 @@ The policy is finalised after profiling. Proposed:
 5. Negative values: keep unless the profile shows they are sentinels (e.g. -1 for
    "not applicable"). Sentinels get the same value-plus-indicator treatment.
 6. LR, MLP and autoencoder use a scaler fitted on the training split only. Heavy
-   tails such as byte counts may need `log1p` first; decide after profiling.
+   tails such as byte counts may need `log1p` first; decide after profiling. *Decided
+   for the MLP on validation data:* clipping at 10 standard deviations, no log (D26).
 
 ### 3.7 Duplicates
 

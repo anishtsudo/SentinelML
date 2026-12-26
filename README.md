@@ -119,10 +119,14 @@ models drop into the exact same harness.
   back into arrays, with `to_binary` for the benign-vs-attack task
 - `sentinelml.experiments.e1` — **E1** runner (binary): fits the panel and scores
   it on an eval split, reporting macro-F1 and attack recall (not just accuracy)
+- `sentinelml.experiments.e1_scores` — **E1** on attack scores: PR-AUC, detection at
+  fixed false-alarm rates, repeated training seeds, training and scoring time
 - `sentinelml.experiments.e2` — **E2** runner (multiclass): coarse attack-family
   classification, reporting macro-F1, weighted-F1 and per-family recall
-- `sentinelml.models.zoo` — scikit-learn (logistic regression, random forest,
-  isolation forest) and XGBoost behind the same interface; requires the conda env
+- `sentinelml.experiments.e3` / `.e5` — **E3** (attack families left out of training)
+  and **E5** (train on one network, test on another)
+- `sentinelml.models.zoo` — scikit-learn (logistic regression, random forest, neural
+  network, isolation forest) and XGBoost behind the same interface; requires the conda env
 - `sentinelml.models.export` / `.tree_export` — serialise a trained model to the
   C++ engine's formats: `.slm` (linear) and `.stm` (XGBoost tree ensemble), each
   with a Python reference scorer the C++ port is tested against
@@ -137,6 +141,11 @@ PYTHONPATH=src python scripts/run_e1_zoo.py <out_dir> --max-train-rows 0 \
     --exclude stdlib_logreg --json results/e1_zoo.json
 PYTHONPATH=src python scripts/run_e2_zoo.py <out_dir> --max-train-rows 0 \
     --json results/e2_zoo.json
+
+# neural network: choose settings on validation data, then five training seeds, four at a time
+PYTHONPATH=src python scripts/tune_mlp.py <out_dir>
+PYTHONPATH=src python scripts/run_e1_scores.py <out_dir> --models mlp --seeds 5 --jobs 4
+PYTHONPATH=src python scripts/run_e3_unseen.py <out_dir> --models mlp --repeats 5 --jobs 4
 ```
 
 **E1 (binary), full 1.09M-row train / 360k-row test:** XGBoost and random forest are

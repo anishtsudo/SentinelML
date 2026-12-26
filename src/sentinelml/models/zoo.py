@@ -11,10 +11,10 @@ feature rows, ``y`` a sequence of labels — converts to ``float32`` internally,
 returns ``list[str]`` predictions in the original label space, so they are drop-in
 under :mod:`.metrics` and :mod:`sentinelml.experiments.e1`.
 
-The supervised models (logistic regression, random forest, gradient-boosted trees)
-learn benign-vs-attack directly. :class:`IsolationForest` is unsupervised: it is fit
-on the *benign* training rows only and flags anomalies as the attack class, the
-standard way an anomaly detector is used for intrusion detection.
+The supervised models (logistic regression, random forest, gradient-boosted trees, a
+small neural network) learn benign-vs-attack directly. :class:`IsolationForest` is
+unsupervised: it is fit on the *benign* training rows only and flags anomalies as the
+attack class, the standard way an anomaly detector is used for intrusion detection.
 """
 
 from __future__ import annotations
@@ -200,6 +200,109 @@ class XGBoost:
         return self._model.get_booster()
 
 
+class MLP:
+    """Feed-forward neural network (scikit-learn), trained for a fixed number of epochs.
+
+    Inputs are standardised on the training rows and clipped at 10 standard deviations.
+    Without the clip a few rows would dominate: 49 of the 83 features have values beyond
+    20 standard deviations, up to 975. It also limits how far traffic unlike the training
+    data can push a score. ``log_inputs`` takes a signed log first, the usual remedy for
+    such tails, but it did not help here (decisions D26). Missing values become the mean.
+
+    There is no early stopping. scikit-learn's version holds out random training rows,
+    and near-copies of those (same attack run, seconds apart) would stay in the part it
+    trains on. The defaults were chosen on the validation split instead (tune_mlp.py).
+    """
+
+    default_threshold = 0.0  # log-odds
+    uses_attack_labels = True
+    clip = 10.0  # standard deviations
+
+    def __init__(
+        self,
+        *,
+        hidden: tuple[int, ...] = (256, 128),
+        epochs: int = 30,
+        batch_size: int = 1024,
+        learning_rate: float = 1e-3,
+        log_inputs: bool = False,
+        random_state: int = 0,
+    ) -> None:
+        self.hidden = hidden
+        self.epochs = epochs
+        self.batch_size = batch_size
+        self.learning_rate = learning_rate
+        self.log_inputs = log_inputs
+        self.random_state = random_state
+        self._net = None
+        self._classes: np.ndarray | None = None
+
+    def fit(
+        self,
+        X: Sequence[FeatureRow],
+        y: Sequence[Hashable],
+        *,
+        after_epoch: Callable[[int], None] | None = None,
+    ) -> MLP:
+        """Train. ``after_epoch(n)`` is called with the model as ``epochs=n`` would leave it."""
+        from sklearn.neural_network import MLPClassifier
+
+        Z = self._logged(X)
+        self._mean = np.nanmean(Z, axis=0, dtype=np.float64).astype(np.float32)
+        scale = np.nanstd(Z, axis=0, dtype=np.float64)
+        self._scale = np.where(scale > 0, scale, 1.0).astype(np.float32)  # constant columns
+        Z = self._standardised(Z)
+
+        self._classes, encoded = np.unique(np.asarray(y, dtype=str), return_inverse=True)
+        self._net = MLPClassifier(
+            hidden_layer_sizes=self.hidden,
+            batch_size=min(self.batch_size, len(Z)),
+            learning_rate_init=self.learning_rate,
+            # A generator, not the integer: partial_fit would restart an integer seed on
+            # every call, so each epoch would visit the rows in the same order.
+            random_state=np.random.RandomState(self.random_state),
+        )
+        for epoch in range(1, self.epochs + 1):
+            self._net.partial_fit(Z, encoded, classes=np.arange(len(self._classes)))
+            if after_epoch is not None:
+                after_epoch(epoch)
+        return self
+
+    def predict(self, X: Sequence[FeatureRow]) -> list[str]:
+        out = self._outputs(X)
+        encoded = (out[:, 0] >= 0).astype(int) if out.shape[1] == 1 else out.argmax(axis=1)
+        return self._classes[encoded].tolist()
+
+    def attack_scores(self, X: Sequence[FeatureRow], attack_label: str = "attack") -> np.ndarray:
+        """Log-odds of attack per row (see SklearnLogisticRegression.attack_scores)."""
+        out = self._outputs(X)
+        return _towards_attack(out[:, 0], self._classes.tolist(), attack_label)
+
+    def _logged(self, X: Sequence[FeatureRow]) -> np.ndarray:
+        Z = _as_matrix(X)
+        if self.log_inputs:  # signed log, reusing buffers: the train split is 360 MB
+            size = np.abs(Z)
+            np.copysign(np.log1p(size, out=size), Z, out=Z)
+        return Z
+
+    def _standardised(self, Z: np.ndarray) -> np.ndarray:
+        """Standardise in place."""
+        Z -= self._mean
+        Z /= self._scale
+        np.clip(Z, -self.clip, self.clip, out=Z)
+        return np.nan_to_num(Z, copy=False, nan=0.0)
+
+    def _outputs(self, X: Sequence[FeatureRow]) -> np.ndarray:
+        """The output layer before its sigmoid or softmax, which scikit-learn does not expose."""
+        if self._net is None:
+            raise RuntimeError("model is not fitted")
+        h = self._standardised(self._logged(X))
+        *hidden, (weights, bias) = zip(self._net.coefs_, self._net.intercepts_, strict=True)
+        for w, b in hidden:
+            h = np.maximum(h @ w + b, 0.0)
+        return h @ weights + bias
+
+
 class IsolationForest:
     """Unsupervised anomaly detector used as a detector: fit on benign, flag anomalies.
 
@@ -260,11 +363,16 @@ class IsolationForest:
         return -self._model.score_samples(_as_matrix(X))
 
 
-def detection_panel() -> dict[str, Callable[[], ScoringModel]]:
-    """Builders for the detectors E3 and E5 compare, with E1's settings."""
+def detection_panel(seed: int = 0) -> dict[str, Callable[[], ScoringModel]]:
+    """Builders for the detectors E1, E3 and E5 compare, with E1's settings.
+
+    ``seed`` changes the models that train randomly. XGBoost (as configured) and
+    logistic regression are deterministic and ignore it.
+    """
     return {
         "xgboost": lambda: XGBoost(n_estimators=200, max_depth=6),
-        "random_forest": lambda: RandomForest(n_estimators=100),
+        "random_forest": lambda: RandomForest(n_estimators=100, random_state=seed),
         "sklearn_logreg": SklearnLogisticRegression,
-        "isolation_forest": IsolationForest,
+        "mlp": lambda: MLP(random_state=seed),
+        "isolation_forest": lambda: IsolationForest(random_state=seed),
     }

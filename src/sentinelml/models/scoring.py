@@ -13,9 +13,12 @@ import numpy as np
 
 from sentinelml.models.dataset import ATTACK, BENIGN, BENIGN_BINARY
 
+# Name -> allowed false-positive rate (None: the model's own cut-off).
+OPERATING_POINTS: dict[str, float | None] = {"default": None, "0.1% FPR": 0.001, "1% FPR": 0.01}
+
 
 class ScoringModel(Protocol):
-    """What the score-based experiments (E3, E5) need from a detector."""
+    """What the score-based experiments (E1, E3, E5) need from a detector."""
 
     default_threshold: float  # score above which the model's own predictions say attack
     uses_attack_labels: bool  # False for anomaly detectors, which fit on benign only
@@ -34,6 +37,19 @@ def threshold_at_fpr(benign_scores: np.ndarray, fpr: float) -> float:
     """Lowest threshold t such that at most ``fpr`` of benign scores are > t."""
     ordered = np.sort(benign_scores)[::-1]
     return float(ordered[min(int(fpr * len(ordered)), len(ordered) - 1)])
+
+
+def operating_thresholds(model: ScoringModel, X: np.ndarray, y: np.ndarray) -> dict[str, float]:
+    """The threshold for each operating point, set on the benign rows of ``X`` only.
+
+    Pass the validation split: attacks in it are ignored, and test rows must not set
+    thresholds.
+    """
+    quiet = model.attack_scores(X[y == BENIGN])
+    return {
+        name: model.default_threshold if fpr is None else threshold_at_fpr(quiet, fpr)
+        for name, fpr in OPERATING_POINTS.items()
+    }
 
 
 def serving_threshold(benign_scores: np.ndarray, fpr: float) -> float:

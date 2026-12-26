@@ -89,6 +89,7 @@ def test_selecting_every_feature_does_not_copy():
 
 def test_attack_scores_agree_with_predictions():
     from sentinelml.models.zoo import (
+        MLP,
         IsolationForest,
         RandomForest,
         SklearnLogisticRegression,
@@ -102,6 +103,7 @@ def test_attack_scores_agree_with_predictions():
         SklearnLogisticRegression(),
         RandomForest(n_estimators=11),  # odd, so no 50/50 ties
         XGBoost(),
+        MLP(epochs=20, batch_size=32),
         IsolationForest(n_estimators=25),
     ):
         model.fit(X, y)

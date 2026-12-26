@@ -29,11 +29,12 @@ def _separable() -> tuple[list[list[float]], list[str]]:
 
 
 def _supervised_models():
-    from sentinelml.models.zoo import RandomForest, SklearnLogisticRegression
+    from sentinelml.models.zoo import MLP, RandomForest, SklearnLogisticRegression
 
     models = [
         ("sklearn_logreg", SklearnLogisticRegression(max_iter=500)),
         ("random_forest", RandomForest(n_estimators=25)),
+        ("mlp", MLP(epochs=60, batch_size=16)),
     ]
     try:
         from sentinelml.models.zoo import XGBoost

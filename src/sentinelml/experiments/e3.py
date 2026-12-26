@@ -30,10 +30,14 @@ import numpy as np
 
 from sentinelml.data.table import FlowTable
 from sentinelml.models.dataset import BENIGN, to_family
-from sentinelml.models.scoring import ScoringModel, binary_labels, roc_auc, threshold_at_fpr
+from sentinelml.models.scoring import (
+    OPERATING_POINTS,
+    ScoringModel,
+    binary_labels,
+    operating_thresholds,
+    roc_auc,
+)
 
-# Operating point -> allowed false-positive rate (None: the model's own cut-off).
-OPERATING_POINTS: dict[str, float | None] = {"default": None, "0.1% FPR": 0.001, "1% FPR": 0.01}
 HEADLINE = "1% FPR"
 PAYLOAD_FEATURE = "Total Length of Fwd Packet"
 ATTEMPT_POLICIES = ("attack", "drop", "benign")
@@ -99,12 +103,8 @@ class _Detector:
 
     def __init__(self, model: ScoringModel, tables: Mapping[str, FlowTable]) -> None:
         val, test = tables["val"], tables["test"]
-        quiet = model.attack_scores(val.X[val.y == BENIGN])
         self.model = model
-        self.thresholds = {
-            name: model.default_threshold if fpr is None else threshold_at_fpr(quiet, fpr)
-            for name, fpr in OPERATING_POINTS.items()
-        }
+        self.thresholds = operating_thresholds(model, val.X, val.y)
         self.benign = model.attack_scores(test.X[test.y == BENIGN])
         self.benign_fpr = self._rates(self.benign)
 

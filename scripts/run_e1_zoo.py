@@ -26,6 +26,7 @@ from sentinelml.models.dataset import load_split
 def build_panel(lr_iters: int) -> list[tuple[str, Classifier]]:
     from sentinelml.models.linear import LogisticRegression
     from sentinelml.models.zoo import (
+        MLP,
         IsolationForest,
         RandomForest,
         SklearnLogisticRegression,
@@ -38,6 +39,7 @@ def build_panel(lr_iters: int) -> list[tuple[str, Classifier]]:
         ("sklearn_logreg", SklearnLogisticRegression()),
         ("random_forest", RandomForest(n_estimators=100)),
         ("xgboost", XGBoost(n_estimators=200, max_depth=6)),
+        ("mlp", MLP()),
         ("isolation_forest", IsolationForest(benign_label="benign")),
     ]
 

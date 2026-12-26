@@ -391,3 +391,39 @@ from how many alerts someone can look at. It also holds only on the network it w
 Verified on the full test split (`scripts/check_tree_parity.py`, which now compares log-odds): at all
 three settings the engine and XGBoost make the same decision on all 359,977 rows, with log-odds within
 4e-6 of each other. Retraining gave a byte-identical XGBoost model, so only the threshold changed.
+
+## D26 — The neural network (MLP): settings and inputs
+The last model on the Phase 3 list: a small feed-forward network behind the same interface as the
+others (`MLP` in `sentinelml.models.zoo`), so every experiment can run it.
+
+1. **scikit-learn's `MLPClassifier`, not PyTorch.** It is already installed, and one pass over the
+   1.09 M training rows takes about 5 s on one core, so a large new dependency would buy nothing. It
+   does not expose the output before the sigmoid, which attack scores need (D24 item 4). We compute
+   that from the weights and test it against scikit-learn's own probabilities.
+2. **Settings come from the validation split, by a rule fixed before the first run**
+   (`scripts/tune_mlp.py`): the best mean PR-AUC over three seeds, then the smallest network and the
+   fewest passes over the data within one standard error of it. That gave two hidden layers of 256
+   and 128 units (54,529 weights), plain inputs and 30 passes.
+
+   | hidden units | inputs | 5 passes | 10 | 20 | 30 |
+   |---|---|--:|--:|--:|--:|
+   | 64, 32 | signed log | 0.99989 | 0.99992 | 0.99990 | 0.99984 |
+   | 64, 32 | plain | 0.99818 | 0.99986 | 0.99991 | 0.99993 |
+   | 256, 128 | signed log | 0.99992 | 0.99995 | 0.99989 | 0.99991 |
+   | 256, 128 | plain | 0.99984 | 0.99994 | 0.99995 | **0.99996** |
+
+   Validation PR-AUC. The differences are tiny, and the choice sits at the edge of the grid. The grid
+   was not extended because the last step, from 20 to 30 passes, gained only 0.00001. Learning rate and
+   regularisation are scikit-learn's defaults. XGBoost and the random forest were never tuned, so in
+   any comparison the network has had the extra help.
+3. **Inputs are standardised on the training rows and clipped at 10 standard deviations, without a
+   log.** The plan expected heavy tails to need one, and they are heavy: 49 of the 83 features have
+   values more than 20 standard deviations out, the furthest at 975. Clipping alone was enough. It
+   changes at least one value in 3 % of flows.
+4. **Protocol is not one-hot encoded**, which the plan called for. TCP and UDP are 99.9 % of training
+   flows, and for two values one number carries what two indicator columns would.
+5. **No early stopping.** scikit-learn's version holds out random training rows, and near-copies of
+   those (same attack run, seconds apart) would stay in the part it trains on.
+6. **Each pass must reshuffle the rows, and by default it did not.** scikit-learn restarts an integer
+   seed on every `partial_fit` call, so all passes after the first used one order. Found in review
+   before any result was read, fixed by passing a generator, and covered by a test.
