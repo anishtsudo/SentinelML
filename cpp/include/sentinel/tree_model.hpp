@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "sentinel/scorer.hpp"
+
 namespace sentinel {
 
 // A gradient-boosted tree ensemble (binary:logistic XGBoost), loaded from the
@@ -16,7 +18,7 @@ namespace sentinel {
 //
 //   margin = base_margin + sum over trees( leaf reached by traversal )
 //   P(+)   = 1 / (1 + exp(-margin))
-//   label  = positive_label if P(+) >= 0.5 else negative_label
+//   label  = positive_label if margin >= threshold else negative_label
 //
 // Traversal at an internal node on feature f, threshold t:
 //   x[f] not finite -> default_left ? left : right
@@ -37,22 +39,29 @@ public:
     [[nodiscard]] const std::string& negative_label() const noexcept { return negative_; }
     [[nodiscard]] const std::string& positive_label() const noexcept { return positive_; }
 
-    // Raw additive margin (pre-sigmoid) for one feature row.
+    // Margin at or above which a row gets the positive label. Read from the file; 0,
+    // which is P(+) >= 0.5, for version 1 files, which do not store one. Setting it
+    // throws std::invalid_argument unless it is finite.
+    [[nodiscard]] float threshold() const noexcept { return threshold_; }
+    void set_threshold(float margin);
+
+    // Raw additive margin (log-odds of the positive class) for one feature row.
     // Throws std::invalid_argument if row.size() != n_features().
     [[nodiscard]] float margin(std::span<const float> row) const;
 
     // P(positive class) for one feature row.
     [[nodiscard]] float probability(std::span<const float> row) const;
 
-    // Predicted label for one feature row (threshold 0.5).
+    // Predicted label for one feature row, using threshold().
     [[nodiscard]] const std::string& classify(std::span<const float> row) const;
 
-    // Score a row-major batch of shape (n_rows, n_features()) into `out`,
-    // writing P(positive) per row. Allocation-free (same contract as
+    // Score a row-major batch of shape (n_rows, n_features()) into `out`, one value
+    // per row as `output` says. Allocation-free (same contract as
     // LinearModel::score_into) so a parallel driver can split it across workers.
-    // Bit-identical to calling probability() per row, but walks 16 rows through
-    // each tree in lockstep, which is ~4x faster (docs/benchmarks.md).
-    void score_into(std::span<const float> batch, std::span<float> out) const;
+    // Bit-identical to calling probability() or margin() per row, but walks 16 rows
+    // through each tree in lockstep, which is ~4x faster (docs/benchmarks.md).
+    void score_into(std::span<const float> batch, std::span<float> out,
+                    Output output = Output::kProbability) const;
 
     // Convenience wrapper over score_into that allocates the result vector.
     [[nodiscard]] std::vector<float> probabilities(std::span<const float> batch) const;
@@ -82,6 +91,7 @@ private:
 
     std::size_t n_features_ = 0;
     float base_margin_ = 0.0f;
+    float threshold_ = 0.0f;
     std::vector<Node> nodes_;  // every tree, back to back
     std::vector<Tree> trees_;
     std::string negative_;

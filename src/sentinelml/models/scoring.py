@@ -36,6 +36,21 @@ def threshold_at_fpr(benign_scores: np.ndarray, fpr: float) -> float:
     return float(ordered[min(int(fpr * len(ordered)), len(ordered) - 1)])
 
 
+def serving_threshold(benign_scores: np.ndarray, fpr: float) -> float:
+    """:func:`threshold_at_fpr`, moved halfway to the next higher benign score.
+
+    It flags the same benign flows, but none of them sits exactly on it. Many flows
+    share one score, so without the gap a last-bit difference between two
+    implementations of the same model could flip all of them at once. Rounded to
+    float32, which is what model files store.
+    """
+    threshold = threshold_at_fpr(benign_scores, fpr)
+    higher = benign_scores[benign_scores > threshold]
+    if higher.size:
+        threshold = (threshold + float(higher.min())) / 2
+    return float(np.float32(threshold))
+
+
 def roc_auc(attack_scores: np.ndarray, benign_scores: np.ndarray) -> float:
     """Chance that a random attack outscores a random benign flow (ties count half)."""
     ordered = np.sort(benign_scores)

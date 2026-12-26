@@ -11,7 +11,12 @@ pytest.importorskip("sklearn")
 
 from sentinelml.data.table import FlowTable, load_tables  # noqa: E402
 from sentinelml.models.dataset import load_split  # noqa: E402
-from sentinelml.models.scoring import roc_auc, roc_auc_interval, threshold_at_fpr  # noqa: E402
+from sentinelml.models.scoring import (  # noqa: E402
+    roc_auc,
+    roc_auc_interval,
+    serving_threshold,
+    threshold_at_fpr,
+)
 
 
 def test_threshold_never_exceeds_the_false_positive_budget():
@@ -19,6 +24,26 @@ def test_threshold_never_exceeds_the_false_positive_budget():
     assert (scores > threshold_at_fpr(scores, 0.01)).mean() == pytest.approx(0.01)
     tied = np.array([0.0] * 90 + [0.5] * 10)  # a tie wider than the budget
     assert (tied > threshold_at_fpr(tied, 0.05)).mean() <= 0.05
+
+
+def test_serving_threshold_flags_the_same_flows_but_sits_on_none():
+    rng = np.random.default_rng(3)
+    scores = rng.normal(size=5000).round(2).astype(np.float32)  # rounding creates ties
+    for fpr in (0.001, 0.01, 0.2):
+        chosen, serving = threshold_at_fpr(scores, fpr), serving_threshold(scores, fpr)
+        assert ((scores > serving) == (scores > chosen)).all()
+        assert (scores > serving).any()
+        assert not (scores == np.float32(serving)).any()
+        assert serving == float(np.float32(serving))  # survives being stored as float32
+
+
+def test_serving_threshold_with_nothing_above_it():
+    scores = np.zeros(10, np.float32)  # any alert would flag every flow
+    assert serving_threshold(scores, 0.01) == 0.0
+    # Neighbouring floats leave no room between them; the budget must still hold.
+    low = np.float32(1.0)
+    scores = np.array([low] * 99 + [np.nextafter(low, np.float32(2.0))], np.float32)
+    assert (scores > serving_threshold(scores, 0.01)).mean() <= 0.01
 
 
 def test_roc_auc_matches_sklearn_with_ties():

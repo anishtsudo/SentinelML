@@ -27,7 +27,7 @@ struct ReplayOptions {
 struct ReplayResult {
     std::size_t rows = 0;
     std::size_t batches = 0;
-    std::size_t positives = 0;          // rows predicted as the positive label
+    std::size_t positives = 0;          // rows at or above the model's threshold
     double seconds = 0.0;               // total wall-clock time of the replay
     bench::Stats tick_latency;          // per-tick scoring latency (seconds)
 

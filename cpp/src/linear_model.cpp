@@ -74,15 +74,6 @@ private:
     std::size_t pos_ = 0;
 };
 
-[[nodiscard]] float sigmoid(float z) noexcept {
-    // Branch to avoid overflow in exp for large |z| (matches the trainer).
-    if (z >= 0.0f) {
-        return 1.0f / (1.0f + std::exp(-z));
-    }
-    const float ez = std::exp(z);
-    return ez / (1.0f + ez);
-}
-
 constexpr std::uint32_t kFormatVersion = 1;
 constexpr std::uint32_t kKindLogRegStandardised = 1;
 
@@ -149,19 +140,28 @@ LinearModel LinearModel::load(const std::filesystem::path& path) {
     return parse(std::as_bytes(std::span<const char>(raw.data(), raw.size())));
 }
 
-float LinearModel::probability(std::span<const float> row) const {
-    if (row.size() != weights_.size()) {
-        throw std::invalid_argument("LinearModel::probability: feature count mismatch");
+void LinearModel::set_threshold(float margin) {
+    if (!std::isfinite(margin)) {
+        throw std::invalid_argument("LinearModel::set_threshold: threshold must be finite");
     }
-    const float z = intercept_ + simd::dot(weights_, row);
-    return sigmoid(z);
+    threshold_ = margin;
 }
+
+float LinearModel::margin(std::span<const float> row) const {
+    if (row.size() != weights_.size()) {
+        throw std::invalid_argument("LinearModel::margin: feature count mismatch");
+    }
+    return intercept_ + simd::dot(weights_, row);
+}
+
+float LinearModel::probability(std::span<const float> row) const { return sigmoid(margin(row)); }
 
 const std::string& LinearModel::classify(std::span<const float> row) const {
-    return probability(row) >= 0.5f ? positive_ : negative_;
+    return margin(row) >= threshold_ ? positive_ : negative_;
 }
 
-void LinearModel::score_into(std::span<const float> batch, std::span<float> out) const {
+void LinearModel::score_into(std::span<const float> batch, std::span<float> out,
+                             Output output) const {
     const std::size_t k = weights_.size();
     if (k == 0) {
         throw std::invalid_argument("LinearModel::score_into: model has no features");
@@ -175,7 +175,8 @@ void LinearModel::score_into(std::span<const float> batch, std::span<float> out)
     }
     for (std::size_t i = 0; i < n; ++i) {
         const std::span<const float> row = batch.subspan(i * k, k);
-        out[i] = sigmoid(intercept_ + simd::dot(weights_, row));
+        const float z = intercept_ + simd::dot(weights_, row);
+        out[i] = output == Output::kMargin ? z : sigmoid(z);
     }
 }
 

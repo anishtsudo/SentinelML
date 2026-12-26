@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <filesystem>
 #include <span>
@@ -26,13 +27,13 @@ std::vector<float> make_batch(std::size_t n_rows, std::size_t k) {
     return b;
 }
 
-// Reference positive count: rows the batch scorer predicts as the positive class.
+// Reference positive count: rows the single-row path gives the positive label.
 template <class Model>
 std::size_t expected_positives(const Model& model, std::span<const float> batch) {
-    const auto probs = model.probabilities(batch);
+    const std::size_t k = model.n_features();
     std::size_t positives = 0;
-    for (const float p : probs) {
-        if (p >= 0.5f) {
+    for (std::size_t start = 0; start < batch.size(); start += k) {
+        if (model.classify(batch.subspan(start, k)) == model.positive_label()) {
             ++positives;
         }
     }
@@ -62,6 +63,19 @@ TEST(Stream, ResultIndependentOfBatchSize) {
         EXPECT_EQ(r.rows, 997u) << "batch_rows " << bs;
         EXPECT_EQ(r.positives, ref) << "batch_rows " << bs;
     }
+}
+
+TEST(Stream, CountsAtTheModelsThreshold) {
+    auto model = tiny_model();
+    const auto features = make_batch(500, model.n_features());
+    std::vector<float> margins(500);
+    model.score_into(features, margins, sentinel::Output::kMargin);
+    std::nth_element(margins.begin(), margins.begin() + 400, margins.end());
+    model.set_threshold(margins[400]);  // the 100 highest margins are at or above it
+    const auto r = sentinel::stream::replay(model, features, {.batch_rows = 64});
+    EXPECT_EQ(r.positives, expected_positives(model, features));
+    EXPECT_GE(r.positives, 100u);
+    EXPECT_LT(r.positives, 500u);
 }
 
 TEST(Stream, UnevenLastTick) {

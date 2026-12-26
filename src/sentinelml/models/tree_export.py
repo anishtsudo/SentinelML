@@ -12,7 +12,7 @@ interface is binary P(positive), matching the existing linear path.
 Layout (unsigned ints little-endian; reals IEEE-754 ``float32`` LE)::
 
     char[4]   magic = "STM1"
-    uint32    format_version (= 1)
+    uint32    format_version (= 2)
     uint32    model_kind     (= 1: binary:logistic GBDT)
     uint32    n_features
     uint32    n_trees
@@ -28,6 +28,7 @@ Layout (unsigned ints little-endian; reals IEEE-754 ``float32`` LE)::
             float32  leaf_value     (internal: 0)
     uint32 + utf8   negative class label
     uint32 + utf8   positive class label
+    float32   threshold           (on the margin; absent in version 1, which means 0)
 
 Scoring contract::
 
@@ -36,7 +37,10 @@ Scoring contract::
         x[f] not finite  -> default_left ? left : right   (NaN and +/-inf)
         x[f] <  t        -> left
         x[f] >= t        -> right
-    P(+) = sigmoid(margin);  label = positive if P(+) >= 0.5 else negative
+    P(+) = sigmoid(margin);  label = positive if margin >= threshold else negative
+
+The threshold applies to the margin (log-odds) and never to the probability: near 1,
+different margins round to the same float32 probability.
 
 Infinities count as missing because that is how the model is trained:
 ``zoo._as_matrix`` maps them to NaN (decisions D16), and XGBoost itself refuses
@@ -61,11 +65,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 MAGIC = b"STM1"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+_READABLE_VERSIONS = (1, 2)
 KIND_GBDT_BINARY = 1
 
 _HEADER = struct.Struct("<4sIIIif")  # magic, version, kind, n_features, n_trees, base_margin
 _U32 = struct.Struct("<I")
+_F32 = struct.Struct("<f")
 _NODE = struct.Struct("<ifIIIf")  # feature, threshold, left, right, default_left, leaf_value
 
 _LEAF_FEATURE = -1
@@ -159,9 +165,13 @@ def export_xgboost_binary(
     path: str | Path,
     *,
     reference_rows: Sequence[Sequence[float]],
+    threshold: float = 0.0,
     margin_tolerance: float = 1e-4,
 ) -> Path:
     """Write a fitted binary XGBoost ``booster`` to ``path`` in ``.stm`` format.
+
+    ``threshold`` is the log-odds of ``classes[1]`` at or above which a row gets that
+    label. The default is the usual 50 % cut-off.
 
     ``reference_rows`` are scored by the booster to derive ``base_margin``; they
     must span normal inputs (a handful of training rows is fine). Raises if the
@@ -170,6 +180,9 @@ def export_xgboost_binary(
     """
     import numpy as np
     import xgboost as xgb
+
+    if not math.isfinite(threshold):
+        raise ValueError(f"threshold must be finite, got {threshold}")
 
     saved = json.loads(bytes(booster.save_raw(raw_format="json")))
     gbtree = saved["learner"]["gradient_booster"]["model"]
@@ -220,6 +233,7 @@ def export_xgboost_binary(
         fh.write(neg)
         fh.write(_U32.pack(len(pos)))
         fh.write(pos)
+        fh.write(_F32.pack(threshold))
     return out
 
 
@@ -238,6 +252,7 @@ class SerializedTreeModel:
     n_features: int
     base_margin: float
     trees: list[list[TreeNode]]
+    threshold: float = 0.0
 
     def margin(self, row: Sequence[float]) -> float:
         if len(row) != self.n_features:
@@ -250,7 +265,7 @@ class SerializedTreeModel:
 
     def predict(self, X: Sequence[Sequence[float]]) -> list[str]:
         neg, pos = self.classes
-        return [pos if p >= 0.5 else neg for p in self.predict_proba(X)]
+        return [pos if self.margin(row) >= self.threshold else neg for row in X]
 
 
 def load_tree_model(path: str | Path) -> SerializedTreeModel:
@@ -261,7 +276,7 @@ def load_tree_model(path: str | Path) -> SerializedTreeModel:
     magic, version, kind, n_features, n_trees, base_margin = _HEADER.unpack_from(raw, 0)
     if magic != MAGIC:
         raise ValueError(f"bad magic {magic!r} (not a .stm file)")
-    if version != FORMAT_VERSION:
+    if version not in _READABLE_VERSIONS:
         raise ValueError(f"unsupported .stm version {version}")
     if kind != KIND_GBDT_BINARY:
         raise ValueError(f"unsupported model kind {kind}")
@@ -287,6 +302,11 @@ def load_tree_model(path: str | Path) -> SerializedTreeModel:
 
     neg, off = read_str(off)
     pos, off = read_str(off)
+    threshold = _F32.unpack_from(raw, off)[0] if version >= 2 else 0.0
     return SerializedTreeModel(
-        classes=(neg, pos), n_features=n_features, base_margin=base_margin, trees=trees
+        classes=(neg, pos),
+        n_features=n_features,
+        base_margin=base_margin,
+        trees=trees,
+        threshold=threshold,
     )

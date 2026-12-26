@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -91,4 +94,18 @@ TEST(LinearModel, RejectsFeatureCountMismatch) {
     const auto model = sentinel::LinearModel::load(data_dir() / "linear_tiny.slm");
     const std::vector<float> wrong(model.n_features() + 1, 0.0f);
     EXPECT_THROW((void)model.probability(wrong), std::invalid_argument);
+}
+
+TEST(LinearModel, ThresholdMovesTheLabel) {
+    auto model = sentinel::LinearModel::load(data_dir() / "linear_tiny.slm");
+    EXPECT_EQ(model.threshold(), 0.0f);  // .slm files do not store one
+    const auto row = load_probes(data_dir() / "linear_tiny_vectors.csv").front().features;
+    const float margin = model.margin(row);
+
+    model.set_threshold(margin);  // exactly at the threshold is positive
+    EXPECT_EQ(model.classify(row), model.positive_label());
+    model.set_threshold(std::nextafter(margin, std::numeric_limits<float>::infinity()));
+    EXPECT_EQ(model.classify(row), model.negative_label());
+    EXPECT_THROW(model.set_threshold(std::numeric_limits<float>::quiet_NaN()),
+                 std::invalid_argument);
 }

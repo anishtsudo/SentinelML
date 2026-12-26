@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "sentinel/scorer.hpp"
+
 namespace sentinel {
 
 // A standardised binary logistic-regression model, loaded from the `.slm` format
@@ -16,7 +18,7 @@ namespace sentinel {
 //
 //   z    = intercept + dot(effective_weights, raw_row)
 //   P(+) = 1 / (1 + exp(-z))
-//   label = positive_label if P(+) >= 0.5 else negative_label
+//   label = positive_label if z >= threshold else negative_label
 class LinearModel {
 public:
     // Load from a `.slm` file. Throws std::runtime_error on a missing or
@@ -36,20 +38,31 @@ public:
     [[nodiscard]] std::span<const float> weights() const noexcept { return weights_; }
     [[nodiscard]] float intercept() const noexcept { return intercept_; }
 
+    // Margin (log-odds of the positive class) at or above which a row gets the
+    // positive label. The .slm format does not store one, so it starts at 0, which is
+    // P(+) >= 0.5. Setting it throws std::invalid_argument unless it is finite.
+    [[nodiscard]] float threshold() const noexcept { return threshold_; }
+    void set_threshold(float margin);
+
+    // Log-odds of the positive class for one raw feature row (z above).
+    // Throws std::invalid_argument if row.size() != n_features().
+    [[nodiscard]] float margin(std::span<const float> row) const;
+
     // P(positive class) for one raw feature row.
     // Throws std::invalid_argument if row.size() != n_features().
     [[nodiscard]] float probability(std::span<const float> row) const;
 
-    // Predicted label for one raw feature row (threshold 0.5).
+    // Predicted label for one raw feature row, using threshold().
     // Throws std::invalid_argument if row.size() != n_features().
     [[nodiscard]] const std::string& classify(std::span<const float> row) const;
 
-    // Score a row-major batch of shape (n_rows, n_features()) into `out`,
-    // writing P(positive) for each row. Allocation-free, so a parallel driver
+    // Score a row-major batch of shape (n_rows, n_features()) into `out`, one
+    // value per row as `output` says. Allocation-free, so a parallel driver
     // can hand each worker a disjoint sub-batch and sub-output (see
     // sentinel::inference::score). Throws std::invalid_argument if `batch` is
     // not a whole number of feature-wide rows, or out.size() != n_rows.
-    void score_into(std::span<const float> batch, std::span<float> out) const;
+    void score_into(std::span<const float> batch, std::span<float> out,
+                    Output output = Output::kProbability) const;
 
     // Convenience wrapper over score_into that allocates and returns the
     // per-row P(positive) vector.
@@ -58,8 +71,9 @@ public:
 private:
     std::vector<float> weights_;   // effective weights: trained_weight / scale
     float intercept_ = 0.0f;       // effective bias: bias - sum(eff_weight * mean)
-    std::string negative_;         // label emitted for P(+) < 0.5
-    std::string positive_;         // label emitted for P(+) >= 0.5
+    float threshold_ = 0.0f;
+    std::string negative_;         // label emitted below the threshold
+    std::string positive_;         // label emitted at or above it
 };
 
 }  // namespace sentinel

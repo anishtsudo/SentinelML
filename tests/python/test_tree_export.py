@@ -111,6 +111,55 @@ def test_labels_and_classify(tmp_path: Path) -> None:
     assert set(preds) <= {"benign", "attack"}
 
 
+def test_threshold_is_stored_and_moves_labels(tmp_path: Path) -> None:
+    clf, X = _trained()
+    export = {"reference_rows": X[:16], "path": tmp_path / "m.stm"}
+    rows = X[:60].tolist()
+    path = export_xgboost_binary(clf.get_booster(), 5, ("benign", "attack"), **export)
+    default = load_tree_model(path)
+    assert default.threshold == 0.0
+
+    margins = [default.margin(row) for row in rows]
+    cut = sorted(margins)[45]  # an actual margin, so a row sits exactly on it
+    path = export_xgboost_binary(
+        clf.get_booster(), 5, ("benign", "attack"), threshold=cut, **export
+    )
+    model = load_tree_model(path)
+    assert model.threshold == pytest.approx(cut)
+    want = ["attack" if m >= model.threshold else "benign" for m in margins]
+    assert model.predict(rows) == want
+    assert want != default.predict(rows)
+    with pytest.raises(ValueError, match="finite"):
+        export_xgboost_binary(
+            clf.get_booster(), 5, ("benign", "attack"), threshold=float("nan"), **export
+        )
+
+
+def test_version_1_files_keep_the_half_cutoff(tmp_path: Path) -> None:
+    """Version 1 is version 2 without the trailing threshold."""
+    clf, X = _trained()
+    path = export_xgboost_binary(
+        clf.get_booster(),
+        5,
+        ("benign", "attack"),
+        tmp_path / "m.stm",
+        reference_rows=X[:16],
+        threshold=2.5,
+    )
+    raw = bytearray(path.read_bytes()[:-4])
+    raw[4:8] = (1).to_bytes(4, "little")
+    path.write_bytes(raw)
+    model = load_tree_model(path)
+    assert model.threshold == 0.0
+    rows = X[:60].tolist()
+    assert model.predict(rows) == [("benign", "attack")[c] for c in clf.predict(X[:60])]
+
+    raw[4:8] = (3).to_bytes(4, "little")
+    path.write_bytes(raw)
+    with pytest.raises(ValueError, match="version 3"):
+        load_tree_model(path)
+
+
 def test_committed_fixture_is_consistent() -> None:
     """The committed .stm reproduces the probabilities in its companion CSV."""
     data = Path("cpp/tests/data")

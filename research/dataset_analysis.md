@@ -581,7 +581,7 @@ Heartbleed are too small to support a conclusion.
 DDoS excepted. The random forest is worse: it catches 0.0 % of DoS and 0.1 % of port scans and brute
 force. That cut-off flags fewer than 1 in 10,000 benign flows, so there is room to loosen it. Setting
 the threshold for 1 % false alarms (about 2,100 to 2,400 of the 278,646 benign test flows) recovers
-most of what was missed.
+most of what was missed. The exported model now uses that setting (docs/decisions.md D25).
 
 **2. Some of that recovery is not dependable.** The same 1 % column under changes that should not
 matter if the model had learned what an attack is:

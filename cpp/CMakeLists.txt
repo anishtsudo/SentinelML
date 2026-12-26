@@ -93,7 +93,9 @@ if(SENTINEL_BUILD_TESTS)
         tests/test_inference.cpp
         tests/test_bench.cpp
         tests/test_thread_pool.cpp
-        tests/test_stream.cpp)
+        tests/test_stream.cpp
+        tests/test_tool_io.cpp)
+    target_include_directories(sentinel_tests PRIVATE tools)
     target_link_libraries(sentinel_tests PRIVATE sentinel::core GTest::gtest_main)
     # The linear-model parity test reads committed fixtures from tests/data.
     target_compile_definitions(sentinel_tests PRIVATE

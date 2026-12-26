@@ -249,7 +249,8 @@ so the fast engine can run the model we would actually ship.
 (`sentinelml.models.tree_export`) the C++ `TreeModel` (`cpp/.../tree_model.{hpp,cpp}`)
 loads with no JSON parser. `TreeModel` exposes the same interface as `LinearModel`
 (`probability` / `classify` / `score_into` / `probabilities`) so it drops into the
-batched/threaded driver unchanged (the wiring itself is the next step). Scope: binary
+batched/threaded driver unchanged (the wiring itself is the next step). Version 2 of the
+format adds the alert threshold (D25). Scope: binary
 `binary:logistic` only (`kind = 1`); multiclass (E2) would need a one-vs-rest or
 softmax extension.
 
@@ -339,7 +340,7 @@ scans only under some conditions.
 
 1. **The alert threshold should be set from benign validation traffic at a chosen false-alarm rate,
    not left at 0.5.** The 0.5 cut-off flags fewer than 1 in 10,000 benign flows and pays for it with
-   missed new attacks. The C++ engine still hard-codes 0.5 (`classify` in both models).
+   missed new attacks. (Done in D25; until then the C++ engine had 0.5 built in.)
 2. **Claims about new attacks must name the family and the threshold.** "Detects unseen attacks" is
    not supported: port-scan recall goes from 96 % to 4 % depending on how failed attempts are labelled.
 3. **Failed attempts stay labelled as attacks (decided 2026-12-25).** D-B and the dataset's authors
@@ -353,3 +354,40 @@ scans only under some conditions.
    - Papers that follow the authors' relabelling count these flows as benign, so their WebAttack and
      benign figures are not directly comparable with ours.
 4. **Attack scores are log-odds or vote shares, never rounded probabilities** (see the E5 correction).
+
+## D25 — Alert threshold: log-odds, stored in the model file, set from normal traffic
+Acts on D24 item 1. Both C++ models used to label a flow at P ≥ 0.5, fixed in the code.
+
+1. **Decisions compare log-odds, not probabilities.** Near 1, float32 probabilities merge flows
+   that score differently: on the test split XGBoost gives 150,686 distinct log-odds but only 36,065
+   distinct probabilities. `score_into` can return either, and alerting uses the log-odds. That also
+   skips the sigmoid, which matters for the linear model (docs/benchmarks.md) and not for XGBoost.
+2. **The threshold is part of the model file** (`.stm` version 2), because it means nothing for any
+   other model. Version 1 files still load and keep the 50 % cut-off. `.slm` is unchanged, so the
+   linear baseline stays at 50 % unless overridden.
+3. **The exporter sets it from benign validation flows**, never from training or test rows
+   (`export_e1_xgboost.py --false-alarms`, default 1 %, the setting E3 reports). It goes halfway
+   between two scores that occur. This is a precaution: 57 test flows share the exact score it would
+   otherwise sit on, and the engine's sums differ from XGBoost's in the last digits. None of the 57
+   actually flipped when it was placed there.
+4. **`--alert-above` overrides it** in `sentinel_score` and `sentinel_stream`. It takes the log-odds
+   of attack, whichever class the model calls positive.
+
+What each setting costs and buys on the test split, from the C++ engine's output (same trained model):
+
+| cut-off | false alarms, of 278,646 benign | known attacks missed, of 81,331 |
+|---|--:|--:|
+| 50 % (before) | 24 (0.009 %) | 38 |
+| 0.1 % budget | 71 (0.025 %) | 11 |
+| **1 % budget (default)** | 2,346 (0.84 %) | 1 |
+
+**For attacks the model knows, 1 % is a bad trade:** 37 more caught for 2,322 more false alarms. It is
+there for attacks the model was not trained on, where E3 found 88 to 100 % of the larger families
+caught instead of 9 to 53 % (DDoS was already at 99.9 %), with the caveats listed there. On a network
+where attacks are rare the cost is steep: if 1 flow in 1,000 were an attack, about nine in ten alerts
+would be false at 1 %, against fewer than one in ten at the 50 % cut-off. So the budget should follow
+from how many alerts someone can look at. It also holds only on the network it was set on (E5).
+
+Verified on the full test split (`scripts/check_tree_parity.py`, which now compares log-odds): at all
+three settings the engine and XGBoost make the same decision on all 359,977 rows, with log-odds within
+4e-6 of each other. Retraining gave a byte-identical XGBoost model, so only the threshold changed.

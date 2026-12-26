@@ -7,7 +7,8 @@ C++ parity test reads:
 * ``cpp/tests/data/tree_tiny.stm`` — the ensemble in the .stm format
 * ``cpp/tests/data/tree_tiny_vectors.csv`` — probe rows (one with a NaN feature,
   to exercise the missing-value default direction) with the probability and label
-  the reference scorer produces.
+  the reference scorer produces. The model carries a threshold away from the 50 %
+  cut-off, and at least one probe gets a different label because of it.
 
 At generation time this also asserts the reloaded reference reproduces XGBoost's
 own ``predict_proba`` (float32 tolerance), so the committed numbers are XGBoost's,
@@ -28,10 +29,14 @@ from sentinelml.models.tree_export import export_xgboost_binary, load_tree_model
 
 DATA_DIR = Path("cpp/tests/data")
 CLASSES = ("benign", "attack")  # encoded 0 = benign, 1 = attack
+THRESHOLD = 1.5  # log-odds of attack; test_tree_model.cpp checks for this value
 
 
 def _training_data() -> tuple[np.ndarray, np.ndarray]:
-    """Four features on different scales; two separated clusters (label 0 / 1)."""
+    """Four features on different scales; two clusters (label 0 / 1) and a mixed band.
+
+    The band between the clusters gives the model scores that are neither high nor low.
+    """
     X: list[list[float]] = []
     y: list[int] = []
     for i in range(40):
@@ -40,6 +45,9 @@ def _training_data() -> tuple[np.ndarray, np.ndarray]:
     for i in range(40):
         X.append([12.0 + float(i % 6), 6000.0 + 3 * i, 50.0 + i * 0.5, 1.0])
         y.append(1)
+    for i in range(24):
+        X.append([6.0 + float(i % 6), 3000.0 + 50 * i, 20.0 + i * 0.5, float(i % 2)])
+        y.append(int(i % 3 != 0))  # two thirds attacks, whatever the features say
     return np.asarray(X, dtype=np.float32), np.asarray(y, dtype=np.int32)
 
 
@@ -50,7 +58,9 @@ def _probe_rows() -> list[list[float]]:
         [3.0, 1030.0, 2.0, 0.0],
         [13.0, 6009.0, 55.0, 1.0],
         [17.0, 6050.0, 60.0, 1.0],
-        [6.0, 3500.0, 25.0, 0.0],  # ambiguous, mid-way
+        [6.0, 3500.0, 25.0, 0.0],  # in the mixed band
+        [8.0, 3400.0, 24.0, 0.0],
+        [10.0, 4000.0, 30.0, 0.0],
         [nan, 6009.0, 55.0, 1.0],  # missing feature -> default direction
     ]
 
@@ -71,7 +81,12 @@ def main() -> int:
 
     stm_path = DATA_DIR / "tree_tiny.stm"
     export_xgboost_binary(
-        clf.get_booster(), n_features=4, classes=CLASSES, path=stm_path, reference_rows=X
+        clf.get_booster(),
+        n_features=4,
+        classes=CLASSES,
+        path=stm_path,
+        reference_rows=X,
+        threshold=THRESHOLD,
     )
 
     ref = load_tree_model(stm_path)
@@ -84,6 +99,9 @@ def main() -> int:
     max_err = max(abs(a - b) for a, b in zip(ref_probs, xgb_probs, strict=True))
     if max_err > 1e-5:
         raise SystemExit(f"reference scorer disagrees with XGBoost (max err {max_err:.3g})")
+    at_half = [CLASSES[p >= 0.5] for p in ref_probs]
+    if ref_labels == at_half or len(set(ref_labels)) != 2:
+        raise SystemExit("the probes do not exercise the threshold")
 
     csv_path = DATA_DIR / "tree_tiny_vectors.csv"
     with csv_path.open("w", encoding="utf-8") as fh:

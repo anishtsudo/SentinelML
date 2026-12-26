@@ -57,6 +57,27 @@ TEST(Inference, ParallelMatchesSerialExactly) {
     }
 }
 
+TEST(Inference, BothDriversCanReturnMargins) {
+    const auto model = tiny_model();
+    const std::size_t k = model.n_features();
+    const auto batch = make_batch(100, k);
+    std::vector<float> want;
+    for (std::size_t start = 0; start < batch.size(); start += k) {
+        want.push_back(model.margin(std::span<const float>(batch).subspan(start, k)));
+    }
+    for (const unsigned threads : {1u, 4u}) {
+        std::vector<float> spawned(want.size());
+        sentinel::inference::score(model, batch, spawned,
+                                   {.n_threads = threads, .output = sentinel::Output::kMargin});
+        EXPECT_EQ(spawned, want) << "spawn path, threads " << threads;
+
+        sentinel::ThreadPool pool(threads);
+        std::vector<float> pooled(want.size());
+        sentinel::inference::score(model, batch, pooled, pool, sentinel::Output::kMargin);
+        EXPECT_EQ(pooled, want) << "pool path, threads " << threads;
+    }
+}
+
 TEST(Inference, HandlesEmptyBatch) {
     const auto model = tiny_model();
     std::vector<float> out;

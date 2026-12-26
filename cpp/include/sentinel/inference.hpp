@@ -13,10 +13,11 @@ struct Options {
     // Worker threads to use. 0 means std::thread::hardware_concurrency()
     // (falling back to 1). Capped to the row count so tiny batches stay serial.
     unsigned n_threads = 0;
+    Output output = Output::kProbability;
 };
 
-// Score a row-major batch of shape (n_rows, model.n_features()) into `out`,
-// writing P(positive) per row, parallelised across `opts.n_threads` workers.
+// Score a row-major batch of shape (n_rows, model.n_features()) into `out`, one
+// value per row as `opts.output` says, parallelised across `opts.n_threads` workers.
 //
 // The result is independent of the thread count: rows are partitioned into
 // disjoint contiguous chunks, each worker scores its own chunk into its own
@@ -35,13 +36,13 @@ void score(const Model& model, std::span<const float> batch, std::span<float> ou
 // same thread-count-independent result.
 template <BatchScorer Model>
 void score(const Model& model, std::span<const float> batch, std::span<float> out,
-           ThreadPool& pool);
+           ThreadPool& pool, Output output = Output::kProbability);
 
 extern template void score(const LinearModel&, std::span<const float>, std::span<float>, Options);
 extern template void score(const TreeModel&, std::span<const float>, std::span<float>, Options);
 extern template void score(const LinearModel&, std::span<const float>, std::span<float>,
-                           ThreadPool&);
+                           ThreadPool&, Output);
 extern template void score(const TreeModel&, std::span<const float>, std::span<float>,
-                           ThreadPool&);
+                           ThreadPool&, Output);
 
 }  // namespace sentinel::inference

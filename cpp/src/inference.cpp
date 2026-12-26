@@ -36,7 +36,7 @@ void score(const Model& model, std::span<const float> batch, std::span<float> ou
     const std::size_t threads = std::min(static_cast<std::size_t>(requested), n);
 
     if (threads <= 1) {
-        model.score_into(batch, out);
+        model.score_into(batch, out, opts.output);
         return;
     }
 
@@ -44,7 +44,7 @@ void score(const Model& model, std::span<const float> batch, std::span<float> ou
     const std::size_t chunk = (n + threads - 1) / threads;
     const auto work = [&](std::size_t start, std::size_t stop) {
         const std::size_t rows = stop - start;
-        model.score_into(batch.subspan(start * k, rows * k), out.subspan(start, rows));
+        model.score_into(batch.subspan(start * k, rows * k), out.subspan(start, rows), opts.output);
     };
 
     std::vector<std::thread> pool;
@@ -65,7 +65,7 @@ void score(const Model& model, std::span<const float> batch, std::span<float> ou
 
 template <BatchScorer Model>
 void score(const Model& model, std::span<const float> batch, std::span<float> out,
-           ThreadPool& pool) {
+           ThreadPool& pool, Output output) {
     const std::size_t k = model.n_features();
     if (k == 0) {
         throw std::invalid_argument("inference::score: model has no features");
@@ -79,13 +79,15 @@ void score(const Model& model, std::span<const float> batch, std::span<float> ou
     }
     pool.parallel_for(n, [&](std::size_t start, std::size_t stop) {
         const std::size_t rows = stop - start;
-        model.score_into(batch.subspan(start * k, rows * k), out.subspan(start, rows));
+        model.score_into(batch.subspan(start * k, rows * k), out.subspan(start, rows), output);
     });
 }
 
 template void score(const LinearModel&, std::span<const float>, std::span<float>, Options);
 template void score(const TreeModel&, std::span<const float>, std::span<float>, Options);
-template void score(const LinearModel&, std::span<const float>, std::span<float>, ThreadPool&);
-template void score(const TreeModel&, std::span<const float>, std::span<float>, ThreadPool&);
+template void score(const LinearModel&, std::span<const float>, std::span<float>, ThreadPool&,
+                    Output);
+template void score(const TreeModel&, std::span<const float>, std::span<float>, ThreadPool&,
+                    Output);
 
 }  // namespace sentinel::inference

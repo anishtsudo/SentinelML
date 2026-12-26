@@ -83,15 +83,7 @@ private:
     std::size_t pos_ = 0;
 };
 
-[[nodiscard]] float sigmoid(float z) noexcept {
-    if (z >= 0.0f) {
-        return 1.0f / (1.0f + std::exp(-z));
-    }
-    const float ez = std::exp(z);
-    return ez / (1.0f + ez);
-}
-
-constexpr std::uint32_t kFormatVersion = 1;
+constexpr std::uint32_t kFormatVersion = 2;  // version 1 had no threshold
 constexpr std::uint32_t kKindGbdtBinary = 1;
 
 // One node as stored in the file.
@@ -130,7 +122,7 @@ TreeModel TreeModel::parse(std::span<const std::byte> bytes) {
     cur.expect_magic();
 
     const std::uint32_t version = cur.u32();
-    if (version != kFormatVersion) {
+    if (version < 1 || version > kFormatVersion) {
         throw std::runtime_error(".stm: unsupported format version");
     }
     const std::uint32_t kind = cur.u32();
@@ -213,6 +205,12 @@ TreeModel TreeModel::parse(std::span<const std::byte> bytes) {
 
     model.negative_ = cur.str();
     model.positive_ = cur.str();
+    if (version >= 2) {
+        model.threshold_ = cur.f32();
+        if (!std::isfinite(model.threshold_)) {
+            throw std::runtime_error(".stm: threshold is not finite");
+        }
+    }
     return model;
 }
 
@@ -275,6 +273,13 @@ void TreeModel::add_block_margins(const float* rows, std::span<float> margins) c
     }
 }
 
+void TreeModel::set_threshold(float margin) {
+    if (!std::isfinite(margin)) {
+        throw std::invalid_argument("TreeModel::set_threshold: threshold must be finite");
+    }
+    threshold_ = margin;
+}
+
 float TreeModel::margin(std::span<const float> row) const {
     if (row.size() != n_features_) {
         throw std::invalid_argument("TreeModel::margin: feature count mismatch");
@@ -291,10 +296,11 @@ float TreeModel::probability(std::span<const float> row) const {
 }
 
 const std::string& TreeModel::classify(std::span<const float> row) const {
-    return probability(row) >= 0.5f ? positive_ : negative_;
+    return margin(row) >= threshold_ ? positive_ : negative_;
 }
 
-void TreeModel::score_into(std::span<const float> batch, std::span<float> out) const {
+void TreeModel::score_into(std::span<const float> batch, std::span<float> out,
+                           Output output) const {
     if (n_features_ == 0) {
         throw std::invalid_argument("TreeModel::score_into: model has no features");
     }
@@ -315,8 +321,10 @@ void TreeModel::score_into(std::span<const float> batch, std::span<float> out) c
         } else {
             add_block_margins<true>(block.data(), margins);
         }
-        for (float& value : margins) {
-            value = sigmoid(value);
+        if (output == Output::kProbability) {
+            for (float& value : margins) {
+                value = sigmoid(value);
+            }
         }
     }
 }

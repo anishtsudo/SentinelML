@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <random>
 #include <span>
 #include <sstream>
@@ -80,13 +81,15 @@ void put(std::vector<std::byte>& bytes, const T& value) {
 }
 
 // Build a .stm image by hand, so tests can use shapes XGBoost would not write.
+// Without a threshold it is a version 1 file, which had no such field.
 std::vector<std::byte> stm_image(std::uint32_t n_features, float base_margin,
-                                 const std::vector<RawTree>& trees) {
+                                 const std::vector<RawTree>& trees,
+                                 std::optional<float> threshold = std::nullopt) {
     std::vector<std::byte> bytes;
     for (const char c : {'S', 'T', 'M', '1'}) {
         put(bytes, c);
     }
-    put(bytes, std::uint32_t{1});  // version
+    put(bytes, std::uint32_t{threshold ? 2u : 1u});  // version
     put(bytes, std::uint32_t{1});  // kind
     put(bytes, n_features);
     put(bytes, static_cast<std::uint32_t>(trees.size()));
@@ -100,6 +103,9 @@ std::vector<std::byte> stm_image(std::uint32_t n_features, float base_margin,
     for (const char label : {'n', 'p'}) {
         put(bytes, std::uint32_t{1});
         put(bytes, label);
+    }
+    if (threshold) {
+        put(bytes, *threshold);
     }
     return bytes;
 }
@@ -144,6 +150,7 @@ TEST(TreeModel, LoadsFixtureMetadata) {
     EXPECT_GT(model.n_trees(), 0u);
     EXPECT_EQ(model.negative_label(), "benign");
     EXPECT_EQ(model.positive_label(), "attack");
+    EXPECT_EQ(model.threshold(), 1.5f);  // THRESHOLD in make_cpp_tree_fixture.py
 }
 
 TEST(TreeModel, MatchesPythonReference) {
@@ -229,9 +236,13 @@ TEST(TreeModel, BatchMatchesContractExactlyOnRandomForests) {
                     x = with_missing && rng() % 10 == 0 ? missing[rng() % 3] : value(rng);
                 }
                 const std::vector<float> out = model.probabilities(batch);
+                std::vector<float> margins(n);
+                model.score_into(batch, margins, sentinel::Output::kMargin);
                 for (std::size_t r = 0; r < n; ++r) {
                     const auto row = std::span<const float>(batch).subspan(r * k, k);
                     ASSERT_EQ(model.margin(row), contract_margin(trees, 0.25f, row))
+                        << "depth " << max_depth << " n " << n << " row " << r;
+                    ASSERT_EQ(margins[r], model.margin(row))
                         << "depth " << max_depth << " n " << n << " row " << r;
                     ASSERT_EQ(out[r], model.probability(row))
                         << "depth " << max_depth << " n " << n << " row " << r;
@@ -261,4 +272,55 @@ TEST(TreeModel, RejectsAbsurdNodeCountWithoutAllocating) {
     const std::uint32_t huge = 0xFFFFFFFFu;
     std::memcpy(bytes.data() + 24, &huge, 4);  // the first tree's node_count
     EXPECT_THROW((void)sentinel::TreeModel::parse(bytes), std::runtime_error);
+}
+
+TEST(TreeModel, FileThresholdDecidesTheLabel) {
+    const RawTree stump{{0, 0.0f, 1, 2, 0, 0.0f}, leaf(1.0f), leaf(3.0f)};
+    const auto label = [&stump](std::optional<float> threshold, float x) {
+        const auto model = sentinel::TreeModel::parse(stm_image(1, 0.0f, {stump}, threshold));
+        return std::string(model.classify(std::span(&x, 1)));
+    };
+    constexpr float reaches_1 = -1.0f;
+    constexpr float reaches_3 = 1.0f;
+    EXPECT_EQ(label(2.0f, reaches_1), "n");
+    EXPECT_EQ(label(2.0f, reaches_3), "p");
+    EXPECT_EQ(label(3.0f, reaches_3), "p");  // exactly at the threshold is positive
+    EXPECT_EQ(label(std::nextafter(3.0f, 4.0f), reaches_3), "n");
+    // Version 1 files keep the 50 % cut-off they were written for.
+    EXPECT_EQ(sentinel::TreeModel::parse(stm_image(1, 0.0f, {stump})).threshold(), 0.0f);
+    EXPECT_EQ(label(std::nullopt, reaches_1), "p");
+}
+
+// 20 and 21 are both P = 1.0f, so only comparing margins can tell them apart.
+TEST(TreeModel, SeparatesMarginsThatShareAProbability) {
+    const RawTree stump{{0, 0.0f, 1, 2, 0, 0.0f}, leaf(20.0f), leaf(21.0f)};
+    const auto model = sentinel::TreeModel::parse(stm_image(1, 0.0f, {stump}, 20.5f));
+    const std::array<float, 2> rows{-1.0f, 1.0f};
+    EXPECT_EQ(model.probabilities(rows), (std::vector<float>{1.0f, 1.0f}));
+    EXPECT_EQ(model.classify(std::span(rows).first(1)), "n");
+    EXPECT_EQ(model.classify(std::span(rows).last(1)), "p");
+}
+
+TEST(TreeModel, RejectsBadThresholds) {
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+    const auto image = [](float threshold) {
+        return stm_image(1, 0.0f, {{leaf(1.0f)}}, threshold);
+    };
+    EXPECT_THROW((void)sentinel::TreeModel::parse(image(nan)), std::runtime_error);
+    EXPECT_THROW((void)sentinel::TreeModel::parse(image(-inf)), std::runtime_error);
+
+    auto truncated = image(0.5f);
+    truncated.resize(truncated.size() - sizeof(float));
+    EXPECT_THROW((void)sentinel::TreeModel::parse(truncated), std::runtime_error);
+
+    auto from_the_future = image(0.5f);
+    const std::uint32_t version = 3;
+    std::memcpy(from_the_future.data() + 4, &version, 4);
+    EXPECT_THROW((void)sentinel::TreeModel::parse(from_the_future), std::runtime_error);
+
+    auto model = sentinel::TreeModel::parse(image(0.5f));
+    EXPECT_THROW(model.set_threshold(nan), std::invalid_argument);
+    EXPECT_THROW(model.set_threshold(inf), std::invalid_argument);
+    EXPECT_EQ(model.threshold(), 0.5f);  // a rejected value changes nothing
 }

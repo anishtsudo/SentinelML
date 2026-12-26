@@ -32,7 +32,7 @@ ReplayResult replay(const Model& model, std::span<const float> features, ReplayO
     }
 
     ThreadPool pool(opts.n_threads);
-    std::vector<float> out(opts.batch_rows);
+    std::vector<float> margins(opts.batch_rows);
     std::vector<double> latencies;
     latencies.reserve(n_rows / opts.batch_rows + 1);
 
@@ -42,15 +42,15 @@ ReplayResult replay(const Model& model, std::span<const float> features, ReplayO
     for (std::size_t start = 0; start < n_rows; start += opts.batch_rows) {
         const std::size_t rows = std::min(opts.batch_rows, n_rows - start);
         const std::span<const float> batch = features.subspan(start * k, rows * k);
-        const std::span<float> scores(out.data(), rows);
+        const std::span<float> scores(margins.data(), rows);
 
         const auto t0 = clock::now();
-        inference::score(model, batch, scores, pool);
+        inference::score(model, batch, scores, pool, Output::kMargin);
         const auto t1 = clock::now();
         latencies.push_back(std::chrono::duration<double>(t1 - t0).count());
 
         for (std::size_t i = 0; i < rows; ++i) {
-            if (scores[i] >= 0.5f) {
+            if (scores[i] >= model.threshold()) {
                 ++result.positives;
             }
         }

@@ -22,7 +22,7 @@ Reproduce:
 ```bash
 cmake -S . -B build && cmake --build build -j
 ./build/cpp/sentinel_bench models/cicids2017_e1_logreg.slm \
-    data/processed/cicids2017_improved/test.f32 1,2,4,8 100 10
+    data/processed/cicids2017_improved/test.f32 1,2,4,8 100 10  # add "margin" to skip the sigmoid
 PYTHONPATH=src python scripts/bench_python.py \
     data/processed/cicids2017_improved models/cicids2017_e1_logreg.slm --rows 20000
 ```
@@ -56,6 +56,22 @@ Phase 5 note guessed spawn overhead was the main limiter; the measurement here
 corrects that.) The pool still earns its place for Phase 6 streaming, where many
 small batches would otherwise each pay spawn/join. Latency is tight (p99 within
 ~20 % of median).
+
+### Log-odds only, which is what alerting needs
+
+An alert compares log-odds with a threshold (decisions D25), so it can skip the sigmoid.
+Persistent pool, median of 100 iterations after 10 warmups:
+
+| threads | probability | log-odds only |
+|--:|--:|--:|
+| 1 | 2.82 ms, 127 M rows/s | **1.84 ms, 196 M rows/s** |
+| 2 | 1.74 ms, 207 M rows/s | 1.62 ms, 223 M rows/s |
+| 4 | 1.62 ms, 222 M rows/s | 1.55 ms, 233 M rows/s |
+| 8 | 1.20 ms, 300 M rows/s | 1.14 ms, 315 M rows/s |
+
+One thread gets 1.5× faster and eight about 5 %. So memory bandwidth is the limit with
+several threads, but one thread was held back by computing the sigmoid. XGBoost does not
+change (165 vs 166 ms on one thread): one sigmoid is nothing next to 200 trees.
 
 ## C++ vs the pure-Python reference scorer
 
@@ -130,8 +146,8 @@ Reproduce:
 ```bash
 D=data/processed/cicids2017_improved; M=models/cicids2017_e1_xgboost
 PYTHONPATH=src python scripts/export_e1_xgboost.py $D $M.stm
-./build/release/cpp/sentinel_score $M.stm $D/test.f32 8 results/cpp_probs.f32
-PYTHONPATH=src python scripts/check_tree_parity.py $D $M.ubj results/cpp_probs.f32
+./build/release/cpp/sentinel_score $M.stm $D/test.f32 8 results/cpp_margins.f32
+PYTHONPATH=src python scripts/check_tree_parity.py $D $M.stm results/cpp_margins.f32
 ./build/release/cpp/sentinel_bench $M.stm $D/test.f32 1,2,4,8 15 2
 PYTHONPATH=src python scripts/bench_xgboost.py $D $M.ubj --iters 12
 ./build/release/cpp/sentinel_stream $M.stm $D/test.f32 1024 4
@@ -141,29 +157,31 @@ PYTHONPATH=src python scripts/bench_xgboost.py $D $M.ubj --iters 12
 
 The numbers in this section are for the linear model; XGBoost's are above.
 
-
 `sentinel_stream` replays the test set as a stream of micro-batches ("ticks")
-through a reused thread pool, simulating a live feed. These are **single-pass**
-measurements (no warmup), so they carry more run-to-run variance than
-`sentinel_bench` — a cold first tick can briefly halve throughput. Representative
-warm numbers, 1 thread:
+through a reused thread pool, simulating a live feed. It scores log-odds only, which is
+all an alert needs. These are **single-pass** measurements (no warmup), so they carry
+more run-to-run variance than `sentinel_bench`: a cold first tick can briefly halve
+throughput. One thread, median of 5 runs:
 
 | tick size | throughput | tick latency (median / p99) |
 |--:|--:|--:|
-| 256 rows | ~130 M rows/s | 1.7 µs / 3.3 µs |
-| 1024 rows | ~129 M rows/s | 6.6 µs / 22 µs |
-| 16,384 rows | ~131 M rows/s | 107 µs / 200 µs |
+| 256 rows | 187 M rows/s | 1.3 µs / 1.8 µs |
+| 1024 rows | 189 M rows/s | 5.3 µs / 6.1 µs |
+| 16,384 rows | 193 M rows/s | 83 µs / 93 µs |
 
-Two honest conclusions:
+What this shows:
 
-- **Throughput is flat (~128–131 M rows/s) across tick size and thread count.**
-  Per-tick multithreading does *not* help here — consistent with the memory-bound
-  result above, a single core already nears the bandwidth ceiling, and splitting a
-  small tick across workers only adds pool-dispatch overhead. Multithreading paid
-  off (marginally) only for the one-shot 360k-row batch, not for streaming ticks.
+- **More threads make small ticks slower.** For 1,024-flow ticks: 191 M rows/s on 1
+  thread, 105 on 2, 87 on 4 and 45 on 8 (median of 3 runs). A 5 µs tick is over before
+  waking the pool pays off. Multithreading helps only the one-shot 360k-row batch.
+  *Correction: this section used to say throughput was flat across thread counts. It was
+  not. The previous build, measured again next to the current one, slows down the same
+  way (131 → 45 M rows/s from 1 to 8 threads).*
+- **Skipping the sigmoid cut the 1,024-flow tick from 6.9 to 5.3 µs**, and its p99 from
+  about 14 to 6 µs (old and new builds run alternately).
 - **Tick size is the latency knob.** Latency scales with tick size at constant
   throughput, so for a real-time detector the sweet spot is **small,
-  single-threaded ticks**: a 1024-flow tick is classified in ~7 µs (p99 ~22 µs),
+  single-threaded ticks**: a 1024-flow tick is classified in ~5 µs (p99 ~6 µs),
   trivially real-time. Pacing to a target rate works (50 M rows/s requested →
   50.0 M measured), with per-tick latency unchanged under the controlled load.
 

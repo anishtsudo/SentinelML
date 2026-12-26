@@ -1,13 +1,16 @@
 #pragma once
 
-// Helpers shared by the command-line tools: reading .f32 matrices and loading
-// whichever model format a file contains.
+// Helpers shared by the command-line tools: arguments, reading .f32 matrices,
+// loading whichever model format a file contains, and reporting alerts.
 
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <optional>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -17,6 +20,38 @@
 #include "sentinel/tree_model.hpp"
 
 namespace sentinel::tools {
+
+struct Args {
+    std::vector<std::string> positional;
+    // --alert-above X: raise an alert when the log-odds of attack exceed X, instead of
+    // the threshold stored in the model. 0 is the usual 50 % cut-off; lower catches more
+    // attacks and raises more false alarms.
+    std::optional<float> alert_above;
+};
+
+[[nodiscard]] inline Args parse_args(int argc, const char* const* argv) {
+    Args args;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (!arg.starts_with("--")) {
+            args.positional.push_back(arg);
+        } else if (arg == "--alert-above" && i + 1 < argc) {
+            const std::string value = argv[++i];
+            std::size_t used = 0;
+            try {
+                args.alert_above = std::stof(value, &used);
+            } catch (const std::exception&) {
+                used = 0;
+            }
+            if (used == 0 || used != value.size()) {
+                throw std::invalid_argument("--alert-above needs a number, got: " + value);
+            }
+        } else {
+            throw std::invalid_argument("unknown option, or one missing its value: " + arg);
+        }
+    }
+    return args;
+}
 
 // Read a raw float32 matrix. The .f32 format is little-endian and these tools
 // target little-endian hosts (Apple Silicon), so the bytes map directly.
@@ -53,6 +88,37 @@ int with_model(const std::string& path, Fn&& fn) {
         return fn(TreeModel::load(path));
     }
     throw std::runtime_error("unrecognised model format: " + path);
+}
+
+// An alert is any row not labelled "benign". Label order depends on how the model was
+// trained, so benign may be its positive or its negative class. These express the
+// threshold the way a user thinks of it: as the log-odds of attack.
+template <class Model>
+[[nodiscard]] bool alerts_are_positive(const Model& model) {
+    return model.positive_label() != "benign";
+}
+
+template <class Model>
+[[nodiscard]] float alert_threshold(const Model& model) {
+    // Subtract rather than negate, so a zero threshold does not print as "-0".
+    return alerts_are_positive(model) ? model.threshold() : 0.0f - model.threshold();
+}
+
+template <class Model>
+void set_alert_threshold(Model& model, float log_odds) {
+    model.set_threshold(alerts_are_positive(model) ? log_odds : 0.0f - log_odds);
+}
+
+// Print how many of `rows` raise an alert, given how many got the positive label.
+template <class Model>
+void print_alerts(std::ostream& out, const Model& model, std::size_t positives, std::size_t rows) {
+    const bool positive = alerts_are_positive(model);
+    const std::size_t alerts = positive ? positives : rows - positives;
+    const double percent =
+        rows > 0 ? 100.0 * static_cast<double>(alerts) / static_cast<double>(rows) : 0.0;
+    out << "alerts (" << (positive ? model.positive_label() : model.negative_label())
+        << "): " << alerts << " of " << rows << " rows, " << percent
+        << "%  (threshold: log-odds " << alert_threshold(model) << ")\n";
 }
 
 }  // namespace sentinel::tools

@@ -1,11 +1,13 @@
 // sentinel_bench: benchmark the batched inference engine on a real .f32 feature
 // file across a set of thread counts, with warmup and latency percentiles.
 //
-//   sentinel_bench <model.slm|model.stm> <features.f32> [threads_csv] [iters] [warmup]
+//   sentinel_bench <model.slm|model.stm> <features.f32> [threads_csv] [iters] [warmup] [output]
 //
 //   threads_csv  comma-separated worker counts (default "1,2,4,8")
 //   iters        timed iterations per thread count (default 50)
 //   warmup       untimed warmup iterations (default 5)
+//   output       "probability" (default) or "margin", which is all an alert decision
+//                needs and skips the sigmoid
 //
 // Prints, per thread count, median / p90 / p99 per-batch latency, throughput
 // (rows/s from the median) and speedup over the 1-thread run.
@@ -41,11 +43,15 @@ std::vector<unsigned> parse_threads(const std::string& csv) {
 
 int main(int argc, char** argv) {
     try {
-        if (argc < 3 || argc > 6) {
+        const std::string output_name = argc == 7 ? argv[6] : "probability";
+        if (argc < 3 || argc > 7 || (output_name != "probability" && output_name != "margin")) {
             std::cerr << "usage: " << argv[0]
-                      << " <model.slm|model.stm> <features.f32> [threads_csv] [iters] [warmup]\n";
+                      << " <model.slm|model.stm> <features.f32> [threads_csv] [iters] [warmup]"
+                         " [probability|margin]\n";
             return 2;
         }
+        const auto output = output_name == "margin" ? sentinel::Output::kMargin
+                                                    : sentinel::Output::kProbability;
         const std::vector<float> features = sentinel::tools::read_f32(argv[2]);
         const std::vector<unsigned> thread_counts =
             parse_threads(argc >= 4 ? argv[3] : "1,2,4,8");
@@ -68,7 +74,7 @@ int main(int argc, char** argv) {
 
             std::cout << "model:   " << argv[1] << " (" << k << " features)\n";
             std::cout << "rows:    " << n_rows << "   iters: " << opts.iterations
-                      << "   warmup: " << opts.warmup << "\n";
+                      << "   warmup: " << opts.warmup << "   output: " << output_name << "\n";
 
             const auto print_row = [&](const std::string& label, const sentinel::bench::Stats& stats,
                                        double base) {
@@ -94,7 +100,11 @@ int main(int argc, char** argv) {
             double base = 0.0;
             for (const unsigned t : thread_counts) {
                 const auto stats = sentinel::bench::run(
-                    [&] { sentinel::inference::score(model, features, out, {.n_threads = t}); }, opts);
+                    [&] {
+                        sentinel::inference::score(model, features, out,
+                                                   {.n_threads = t, .output = output});
+                    },
+                    opts);
                 if (base == 0.0) {
                     base = stats.median > 0.0 ? static_cast<double>(n_rows) / stats.median : 0.0;
                 }
@@ -109,7 +119,7 @@ int main(int argc, char** argv) {
             for (const unsigned t : thread_counts) {
                 sentinel::ThreadPool pool(t);
                 const auto stats = sentinel::bench::run(
-                    [&] { sentinel::inference::score(model, features, out, pool); }, opts);
+                    [&] { sentinel::inference::score(model, features, out, pool, output); }, opts);
                 if (pool_base == 0.0) {
                     pool_base = stats.median > 0.0 ? static_cast<double>(n_rows) / stats.median : 0.0;
                 }
