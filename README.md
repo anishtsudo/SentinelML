@@ -15,11 +15,11 @@ Apple clang 21, Python 3.12. Run `python -m sentinelml.env` for the full report.
 
 | Phase | Component | State |
 |---|---|---|
-| 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 289 Python tests, 75 C++ tests (release and sanitizer builds) |
+| 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 289 Python tests, 76 C++ tests (release and sanitizer builds) |
 | 2 | Data processing engine (CICIDS2017, UNSW-NB15) | done — standard-library pipeline (profile, labels, dedup, split, ingest, materialize) run on the full corrected CICIDS2017 (2.1 M flows, about 49 s, 1.15 GB of memory). Benign traffic is split by time, attacks by whole connections. UNSW-NB15 is loaded for the cross-network test. Findings in [research/dataset_analysis.md](research/dataset_analysis.md) |
-| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | all models in — XGBoost is the detector: macro-F1 0.9998 benign vs attack (E1) and 0.8736 by attack family (E2), ahead of the neural network, slightly on known attacks and clearly on unseen ones — see [research/dataset_analysis.md](research/dataset_analysis.md). It does **not** transfer to another network (E5, ROC-AUC 1.00 → 0.70) and reliably catches only lookalikes of attacks it knows (E3). Four testbed features alone nearly match the full model, so the high score says little about understanding attacks (E6). Planned but not run: autoencoder (E4), random-split reference |
+| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | done — XGBoost is the detector: macro-F1 0.9998 benign vs attack (E1) and 0.8736 by attack family (E2), ahead of the neural network, slightly on known attacks and clearly on unseen ones — see [research/dataset_analysis.md](research/dataset_analysis.md). It does **not** transfer to another network (E5, ROC-AUC 1.00 → 0.70) and reliably catches only lookalikes of attacks it knows (E3). Four testbed features alone nearly match the full model, so the high score says little about understanding attacks (E6). The usual random split would look better still. The planned autoencoder (E4) was skipped ([D30](docs/decisions.md)) |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | done — linear (`.slm`, NEON) and XGBoost (`.stm`) models served through one batched, multi-threaded engine; XGBoost output matches the original on all 359,977 test rows (0 label differences); trees scored 16 rows in lockstep, branch-free; alert threshold stored in the model file and set from normal traffic |
-| 5 | Benchmarking framework | done — `sentinel_bench` thread scaling plus Python and XGBoost baselines. 8 threads: linear ~294 M rows/s, XGBoost ~10.8 M rows/s, ~2.3× faster than XGBoost's own predictor — see [docs/benchmarks.md](docs/benchmarks.md) |
+| 5 | Benchmarking framework | done — `sentinel_bench` thread scaling plus Python and XGBoost baselines. 8 threads: linear ~294 M rows/s, XGBoost ~10.8 M rows/s, ~2.3× faster than XGBoost's own predictor. Memory: 2 to 3 MB on top of the flows, against about 95 MB for Python and its libraries — see [docs/benchmarks.md](docs/benchmarks.md) |
 | 6 | Streaming replay prototype | done — `sentinel_stream` replays micro-batch ticks with per-tick latency and optional pacing. Median for a 1,024-flow tick: linear ~5 µs (1 thread), XGBoost ~140 µs (4 threads) — see [docs/benchmarks.md](docs/benchmarks.md) |
 
 ## Layout
@@ -127,6 +127,8 @@ models drop into the exact same harness.
   and **E5** (train on one network, test on another)
 - `sentinelml.experiments.e6` — **E6** runner: the detector without features that identify
   the testbed, and on them alone
+- `sentinelml.experiments.random_split` — our split against the usual random one, on the same
+  test flows
 - `sentinelml.models.zoo` — scikit-learn (logistic regression, random forest, neural
   network, isolation forest) and XGBoost behind the same interface; requires the conda env
 - `sentinelml.models.export` / `.tree_export` — serialise a trained model to the
@@ -151,6 +153,9 @@ PYTHONPATH=src python scripts/run_e3_unseen.py <out_dir> --models mlp --repeats 
 
 # feature ablations (about two minutes)
 PYTHONPATH=src python scripts/run_e6_ablations.py <out_dir> --json results/e6_xgboost.json
+
+# our split against five random ones (about three minutes)
+PYTHONPATH=src python scripts/run_random_split.py <out_dir> --jobs 6 --json results/random_split.json
 ```
 
 **E1 (binary), full 1.09M-row train / 360k-row test:** XGBoost and random forest are
@@ -191,6 +196,12 @@ fingerprint a machine or the reset flags: without any one group it still catches
 attacks. But the port, two TCP window sizes and the smallest header *alone* catch 99.8 % at 0.3 % false
 alarms (macro-F1 0.9958). They describe the lab's machines and tools, not what an attack does, so
 a near-perfect score on this dataset does not show that a model understands attacks ([D28](docs/decisions.md)).
+
+**Random split:** most published work shuffles all flows before splitting. Doing that here raises XGBoost's
+macro-F1 only from 0.9998 to 0.9999, but it changes what a strict false-alarm budget seems to deliver:
+at 0.1 % false alarms, logistic regression catches 89 % of attacks on a random split and 6 % on ours,
+where bursts of unusual benign traffic are not spread evenly over training and test
+([D29](docs/decisions.md)).
 
 Full tables and caveats in [research/dataset_analysis.md](research/dataset_analysis.md).
 

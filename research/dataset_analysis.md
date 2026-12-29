@@ -363,8 +363,8 @@ The majority-class floor scores 77 % accuracy while catching **zero** attacks �
 reason accuracy is not the metric. The logistic model catches **97.2 % of attacks at
 96.5 % precision** from a 2 %-of-data sample, with no installed dependencies. This is the
 reference the scikit-learn / XGBoost models must beat, and the baseline the C++ engine will
-serve. Caveats: single deterministic run; binary task only; multiclass (E2) and
-cross-dataset (E5) are pending.
+serve. Caveats: single deterministic run; binary task only. Attack families (E2) and another
+network (E5) are covered below.
 
 ### E1 — full model zoo (scikit-learn + XGBoost, 2026-12-25)
 
@@ -394,7 +394,7 @@ benign traffic and flagging anomalies recovers barely over half the attacks, con
 on a labelled dataset like this the supervised models are the right tool and one-class
 anomaly detection is a fallback, not a substitute. Caveats: single deterministic run; 2 %
 train sample (the tree models would likely improve further on the full set); binary task
-only; E2 (multiclass) and E5 (cross-dataset) pending.
+only (E2 and E5 are covered below).
 
 ### E1 — full training set (all 1,093,627 train rows, 2026-12-25)
 
@@ -781,3 +781,88 @@ without all three 70 and 464; the four features 164 and 886).
 
 Reproduce with `scripts/run_e6_ablations.py` (tables) and `scripts/diagnose_e6.py` (windows, lookup and
 scan-like flows).
+
+## Random split against ours: what shuffling hides (2026-12-29)
+
+**A random split makes XGBoost, the random forest and logistic regression look better than they are:
+slightly in the headline score, and for logistic regression badly in what a strict false-alarm budget
+seems to deliver.** Most published results shuffle all flows and
+cut 60/20/20. We did the same five times, arranged so that every flow is tested exactly once
+(`scripts/run_random_split.py`). In our split, benign traffic is tested later in the day than any the
+model trained on, and attacks are divided at random but by whole connections (D13).
+
+Each split on its own test flows, as a paper would report it. Ours has 81,331 attacks and 278,646
+benign flows, a random one 81,352 and 280,087 on average:
+
+| model | split | macro-F1 | attacks missed | false alarms | caught at 0.1 % budget | false alarms the budget really gives |
+|---|---|--:|--:|--:|--:|--:|
+| xgboost | ours | 0.99975 | 38 | 24 | 99.99 % | 0.026 % |
+| | random | 0.99988 (0.99985–0.99989) | 13 (10–18) | 19 (16–22) | 100.00 % | 0.095 % (0.084–0.120) |
+| random_forest | ours | 0.99973 (0.99972–0.99975) | 49 (47–53) | 17 (16–18) | 99.96 % (99.95–99.96) | 0.024 % (0.012–0.069) |
+| | random | 0.99983 (0.99983–0.99988) | 28 (19–29) | 15 (12–15) | 100.00 % (99.99–100.00) | 0.093 % (0.083–0.102) |
+| mlp | ours | 0.99955 (0.99900–0.99960) | 68 (41–87) | 45 (29–210) | 99.95 % (99.91–99.97) | 0.083 % (0.053–0.092) |
+| | random | 0.99962 (0.99901–0.99967) | 42 (32–59) | 44 (34–219) | 99.97 % (99.97–99.98) | 0.107 % (0.085–0.124) |
+| sklearn_logreg | ours | 0.98314 | 2,150 | 2,095 | **6.17 %** | 0.006 % |
+| | random | 0.98441 (0.98430–0.98479) | 2,052 (1,961–2,113) | 1,841 (1,782–1,981) | **88.95 %** (88.52–89.23) | 0.102 % (0.092–0.108) |
+| isolation_forest | ours | 0.775 (0.457–0.792) | 33,497 (28,320–77,331) | 19,615 (17,849–24,164) | 0.00 % (0.00–0.01) | 0.095 % (0.085–0.097) |
+| | random | 0.775 (0.598–0.789) | 32,604 (28,755–60,293) | 23,014 (18,344–24,510) | 0.00 % | 0.103 % (0.091–0.106) |
+
+Two test sets can also differ in difficulty. So each of *our* test flows was scored a second time, by
+the one random-split model that had not trained on it. Only the training data differ here:
+
+| on our 359,977 test flows | missed, trained on ours | on random | false alarms, trained on ours | on random | fewer mistakes with random |
+|---|--:|--:|--:|--:|--:|
+| xgboost | 38 | 19 | 24 | 19 | 5 of 5 |
+| random_forest | 50 | 34 | 17 | 9 | 5 of 5 |
+| mlp | 58 | 48 | 81 | 76 | 2 of 5 |
+| sklearn_logreg | 2,150 | 2,090 | 2,095 | 1,353 | 5 of 5 |
+| isolation_forest | 43,246 | 37,848 | 20,495 | 20,277 | 4 of 5 |
+
+The rule was fixed beforehand: a random split flatters a model only if all five random splits beat every
+run on ours in macro-F1. By that rule it flatters XGBoost, the random forest and logistic regression, but
+not the MLP or the isolation forest.
+
+**1. The headline barely moves, because it has no room to.** XGBoost and the random forest gain
+0.0001 macro-F1. Counted in mistakes on the same flows, that is 62 against 38 and 67 against 43.
+
+**2. XGBoost's whole gain comes from 37 pings.** A ping has no port, so all pings between two machines
+are one connection. Our split keeps a connection on one side, and 24 pings landed in the test set with
+nothing like them in training or validation. XGBoost misses 25 of the 37 pings in our test port scans. A
+random split scatters such a group, the model trains on some of its members, and it misses 2. On all other
+flows the two are level, 37 mistakes against 36. This is the leak that holding out whole connections is
+meant to stop. (Connection identifiers are not in the processed data. That these pings share one is
+inferred from all of them landing on the same side. The random forest's errors were not broken down.)
+
+**3. For logistic regression, shuffling hides a failure.** On our split a 0.1 % budget catches 6 % of
+attacks, on a random one 89 %. The cause is one kind of benign flow that came in bursts, on Thursday and
+Friday, the two days with port scans: empty connections ending in a reset, in which only the replying side
+announced a window (E6's scan-like flows are most of them). They are 0.003 % of our benign training
+flows but 0.43 % of the validation ones, and all 273 flows that set the threshold are of this kind. Without
+them the same model catches 92 %, though at 0.31 % false alarms. Shuffling spreads them evenly at about 0.11 %, so the model has trained on them and the
+budget seems to hold. Real traffic does come in bursts, so the 6 % is the warning worth having.
+
+**4. A random split makes every budget look accurate.** Its thresholds are set on the same mix of
+traffic they are tested on, so 0.1 % really gives about 0.1 % for every model. When the test traffic comes
+later, that depends on the model: 0.083 % for the MLP, but 0.026 % for XGBoost, 0.024 % for the random forest
+and 0.006 % for logistic regression. Here all of them err on the quiet side, which costs detection. Nothing guarantees that side.
+
+**5. The neural network shows no difference.** Its own training seeds move it more (29 to 210 false alarms
+on the same split) than the change of split does. A single run of each could have shown either result.
+
+**Limits.**
+- **This understates the problem.** Attacks are divided at random in our split too, so every
+  in-dataset score here, E1 included, shares that advantage. Splitting the attacks by time needs the
+  timestamps, which were in the raw file and not in the processed data. E3, which leaves whole attack
+  families out, remains the harder test.
+- This is the corrected release (S4), so that only the split differs. The plan was to use the original
+  one, like most papers. Its labelling and flow errors would come on top, so these numbers should not be set
+  beside published ones.
+- Exact copies were removed before both splits, which most published work does not do. The raw data
+  had 253,603 of them, including 2,869 of the 4,803 Bot flows. Their effect was not measured.
+- The random splits lack the 25,040 benign flows that our split drops around its cuts.
+- Our split is a single one, and XGBoost and logistic regression train the same way every time, so they
+  have one run on it. Another cut might miss the bursts of finding 3.
+- Findings 2 and 3 were looked for after seeing the results. They explain them and were not predictions.
+
+Reproduce with `scripts/run_random_split.py` (tables) and `scripts/diagnose_random_split.py` (findings 2
+and 3).

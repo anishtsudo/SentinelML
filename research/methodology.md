@@ -104,9 +104,9 @@ attack class in the wild". E3 and the cross-dataset experiment cover the latter.
 | ID | Experiment | Split | Models | Question |
 |---|---|---|---|---|
 | **E1** | **Primary detection benchmark** | Temporal block per episode | LR, RF, XGBoost, MLP | Which model detects known attacks best, and at what cost? **Run 2026-12-25: XGBoost, which is also the cheapest of the accurate ones** (dataset_analysis.md) |
-| E2 | Literature reference | Random stratified 60/20/20 | Same as E1 | How much does random splitting inflate results? (The E2 − E1 gap is a finding). **Not run**: the "E2" in dataset_analysis.md is the attack-family task |
+| E2 | Literature reference | Random stratified 60/20/20 | Same as E1 | How much does random splitting inflate results? **Run 2026-12-29: macro-F1 barely, but it hides that logistic regression fails on a strict false-alarm budget** (dataset_analysis.md, "Random split against ours"; the "E2" there is the attack-family task) |
 | E3 | Unseen-attack generalisation | Leave-one-family-out on E1's splits | Binary RF / XGBoost / MLP | Does a supervised model flag attack families it never saw? **Run 2026-12-25: reliably only lookalikes of known ones, and the MLP far fewer than the trees** (dataset_analysis.md) |
-| E4 | Anomaly detection | Train on benign only (Monday + benign train blocks); test on E1 test | Isolation Forest, autoencoder | How do unsupervised detectors compare, without attack labels? |
+| E4 | Anomaly detection | Train on benign only (Monday + benign train blocks); test on E1 test | Isolation Forest, autoencoder | How do unsupervised detectors compare, without attack labels? **Half run 2026-12-25: the isolation forest catches almost nothing at 1 % false alarms** (E1 and E3 in dataset_analysis.md). The autoencoder was skipped (D30) |
 | E5 | Cross-dataset | Train CICIDS2017, test UNSW-NB15 (and reverse) | Best of E1 | Do models generalise across networks? **Run 2026-12-25: they do not** (dataset_analysis.md) |
 | E6 | Feature ablations | E1 | Best of E1 | ± Destination Port; ± fingerprint-like features (Init Win bytes, header lengths). **Run 2026-12-28: none is needed, but port, windows and smallest header alone catch 99.8 % of attacks** (dataset_analysis.md) |
 
@@ -146,7 +146,8 @@ attack class in the wild". E3 and the cross-dataset experiment cover the latter.
 - Use **CNS2022 improved** for E1 and E3–E6. Its labels are the most defensible.
 - Use the **original** release only for E2, to reproduce literature-style numbers and
   quantify how much the known errors change conclusions. That comparison is a
-  publishable finding in itself.
+  publishable finding in itself. *Not done:* E2 ran on the improved release, so it measures the
+  effect of the split alone.
 
 If the improved release lacks per-flow timestamps, the temporal split falls back to
 the WTMC2021 version or `GeneratedLabelledFlows`.

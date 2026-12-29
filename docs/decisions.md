@@ -493,3 +493,29 @@ alone already catch 99.8 % with 0.3 % false alarms.
 4. **Possibly mislabelled scans are left alone.** 23 / 842 / 388 benign flows (train / val / test) look
    like port scans recorded from the wrong side. Checking needs the IP addresses in the raw files, and
    with all features present they cost the detector almost nothing (24 false alarms in total).
+
+## D29 — Our split stays the reference; random-split scores are never quoted alone
+Result (research/dataset_analysis.md, "Random split against ours"): shuffling adds 0.0001 to XGBoost's
+macro-F1, but lifts logistic regression from 6 % to 89 % of attacks caught at a 0.1 % budget.
+
+1. **D13 stays.** Both of its rules proved their worth. Holding out whole connections stops the model
+   from training on siblings of test flows (all of XGBoost's gain from shuffling comes from 37 port-scan
+   pings). Testing benign traffic later in the day shows what a burst does to a threshold.
+2. **A false-alarm budget is reported with the rate it really gave.** The threshold comes from one
+   period and is used in another, so the two differ. Shuffling hides this.
+3. **The exported detector is unaffected.** It uses the 1 % setting (D25), which gives 0.84 % on test.
+4. **What our split cannot claim.** Its attacks are divided at random too, so E1 is still an
+   optimistic number. A time-ordered attack split needs the raw file's timestamps. If it is ever downloaded
+   again, the processed data should keep the start time next to the labels, outside the features.
+
+## D30 — No autoencoder (E4): the anomaly-detection question stays half answered
+E4 planned two detectors that learn normal traffic only. The isolation forest was run as part of E1 and
+E3. The autoencoder was not built, and this is a choice of effort, not a result.
+
+1. **Why skip it.** At 1 % false alarms the isolation forest catches 0.35 % of attacks (E1) and at most
+   2.3 % of any larger family (E3). XGBoost catches 88 to 100 % of the same families without having been
+   trained on them. An autoencoder would have to close nearly all of that gap to change the detector.
+2. **What this does not show.** It says nothing about how well an autoencoder would do. It learns
+   normal traffic in another way, and could beat the isolation forest clearly.
+3. **When to reopen it.** If the detector is to run on a network without labelled attacks. XGBoost does
+   not transfer there (E5), and a model of that network's own normal traffic is the obvious alternative.
