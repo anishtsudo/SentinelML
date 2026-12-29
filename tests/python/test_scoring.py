@@ -12,6 +12,9 @@ pytest.importorskip("sklearn")
 from sentinelml.data.table import FlowTable, load_tables  # noqa: E402
 from sentinelml.models.dataset import load_split  # noqa: E402
 from sentinelml.models.scoring import (  # noqa: E402
+    BUDGETS,
+    budget_thresholds,
+    recall_at,
     roc_auc,
     roc_auc_interval,
     serving_threshold,
@@ -24,6 +27,15 @@ def test_threshold_never_exceeds_the_false_positive_budget():
     assert (scores > threshold_at_fpr(scores, 0.01)).mean() == pytest.approx(0.01)
     tied = np.array([0.0] * 90 + [0.5] * 10)  # a tie wider than the budget
     assert (tied > threshold_at_fpr(tied, 0.05)).mean() <= 0.05
+
+
+def test_budget_thresholds_are_the_single_thresholds_in_one_go():
+    benign = np.random.default_rng(1).normal(size=20_000).round(3)  # rounding creates ties
+    thresholds = budget_thresholds(benign)
+    assert thresholds.tolist() == [threshold_at_fpr(benign, fpr) for fpr in BUDGETS]
+    assert (BUDGETS[0], BUDGETS[-1]) == pytest.approx((1e-4, 1e-2))
+    # A flow exactly on a threshold is not flagged.
+    assert recall_at(np.array([1.0, 2.0]), np.array([0.0, 1.0, 2.0, 3.0])).tolist() == [0.5, 0.25]
 
 
 def test_serving_threshold_flags_the_same_flows_but_sits_on_none():

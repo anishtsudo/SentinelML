@@ -16,6 +16,10 @@ from sentinelml.models.dataset import ATTACK, BENIGN, BENIGN_BINARY
 # Name -> allowed false-positive rate (None: the model's own cut-off).
 OPERATING_POINTS: dict[str, float | None] = {"default": None, "0.1% FPR": 0.001, "1% FPR": 0.01}
 
+# False-alarm budgets for measures that should not hang on a single threshold: from about
+# what the 50 % cut-off costs up to what the exported model allows, evenly spaced in log.
+BUDGETS = np.geomspace(1e-4, 1e-2, 21)
+
 
 class ScoringModel(Protocol):
     """What the score-based experiments (E1, E3, E5) need from a detector."""
@@ -37,6 +41,17 @@ def threshold_at_fpr(benign_scores: np.ndarray, fpr: float) -> float:
     """Lowest threshold t such that at most ``fpr`` of benign scores are > t."""
     ordered = np.sort(benign_scores)[::-1]
     return float(ordered[min(int(fpr * len(ordered)), len(ordered) - 1)])
+
+
+def budget_thresholds(benign_scores: np.ndarray) -> np.ndarray:
+    """:func:`threshold_at_fpr` for every rate in ``BUDGETS``."""
+    ordered = np.sort(benign_scores)[::-1]
+    return ordered[np.minimum((BUDGETS * len(ordered)).astype(int), len(ordered) - 1)]
+
+
+def recall_at(thresholds: np.ndarray, attack_scores: np.ndarray) -> np.ndarray:
+    """Share of attacks above each threshold."""
+    return (attack_scores[:, None] > thresholds).mean(axis=0)
 
 
 def operating_thresholds(model: ScoringModel, X: np.ndarray, y: np.ndarray) -> dict[str, float]:

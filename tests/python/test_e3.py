@@ -73,10 +73,12 @@ def test_lookalike_family_is_caught_and_a_novel_one_is_missed():
     assert set(results) == {"DoS", "DDoS", "WebAttack", "Heartbleed"}
     for family in ("DoS", "DDoS", "WebAttack"):
         assert results[family].seen.recall[HEADLINE] > 0.99
+        assert results[family].seen.budget_recall > 0.99
     # DDoS teaches the model what DoS looks like; nothing teaches it web attacks. They
     # are not missed completely, because no fitted weight is exactly zero.
     assert results["DoS"].unseen.recall[HEADLINE] > 0.99
     assert results["WebAttack"].unseen.recall[HEADLINE] < 0.5
+    assert results["WebAttack"].unseen.budget_recall <= results["WebAttack"].unseen.recall[HEADLINE]
     assert results["WebAttack"].recall_by_label["WebAttack-XSS"] < 0.5
     assert results["WebAttack"].unseen.auc < 0.9 < results["DoS"].unseen.auc
 

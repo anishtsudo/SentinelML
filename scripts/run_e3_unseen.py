@@ -11,6 +11,7 @@ Variants:
     --repeats 5 --train-fraction 0.5       refit on random halves (stability)
     --models mlp --repeats 5 --jobs 4      five training seeds, four at a time
     --mlp '{"epochs": 10}'                 other settings for the neural network
+    --xgboost '{"max_depth": 4}'           other settings for XGBoost
     --pairs                                train on one family at a time instead
 """
 
@@ -56,7 +57,8 @@ def format_stability(runs: list[list[UnseenResult]]) -> str:
     lines = [
         f"recall, median [min-max] over {len(runs)} refits",
         f"{'model':18}{'family':14}{'trained on it, default':>22}"
-        + "".join(f"{f'unseen, {point}':>22}" for point in OPERATING_POINTS),
+        + "".join(f"{f'unseen, {point}':>22}" for point in OPERATING_POINTS)
+        + f"{'unseen, 0.01-1% avg':>22}",
     ]
     for cell in zip(*runs, strict=True):
         line = f"{cell[0].model:18}{cell[0].family:14}"
@@ -64,7 +66,7 @@ def format_stability(runs: list[list[UnseenResult]]) -> str:
         line += summary(seen) if seen else f"{'no test flows':>22}"
         for point in OPERATING_POINTS:
             line += summary([r.unseen_all.recall[point] for r in cell])
-        lines.append(line)
+        lines.append(line + summary([r.unseen_all.budget_recall for r in cell]))
     return "\n".join(lines)
 
 
@@ -75,7 +77,7 @@ def run_repeat(args: argparse.Namespace, features: list[str], seed: int) -> list
         for name, table in load_tables(args.cic_dir).items()
     }
     keep = np.random.default_rng(seed).random(len(splits["train"].y)) < args.train_fraction
-    panel = detection_panel(seed, args.mlp)
+    panel = detection_panel(seed, args.mlp, args.xgboost)
     return run_unseen(
         splits,
         {name: panel[name] for name in args.models.split(",")},
@@ -99,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--jobs", type=int, default=1, help="repeats to run at the same time")
     parser.add_argument("--train-fraction", type=float, default=1.0)
     parser.add_argument("--mlp", type=json.loads, default={}, help="JSON; see zoo.MLP")
+    parser.add_argument("--xgboost", type=json.loads, default={}, help="JSON; see zoo.XGBoost")
     parser.add_argument("--pairs", action="store_true")
     parser.add_argument("--json", dest="json_out", type=Path)
     args = parser.parse_args(argv)
@@ -118,12 +121,13 @@ def main(argv: list[str] | None = None) -> int:
         "dropped": sorted(dropped),
         "attempts": args.attempts,
         "mlp": args.mlp,
+        "xgboost": args.xgboost,
     }
 
     if args.pairs:
         matrices = {}
         for name in args.models.split(","):
-            build = detection_panel(0, args.mlp)[name]
+            build = detection_panel(0, args.mlp, args.xgboost)[name]
             matrices[name] = run_pairs(splits, build, features=features, log=log)
             print(f"{name}\n{format_pairs(matrices[name])}\n")
         payload["pairs"] = matrices

@@ -143,17 +143,37 @@ class RandomForest:
 
 
 class XGBoost:
-    """Gradient-boosted trees (XGBoost). Labels are integer-encoded internally."""
+    """Gradient-boosted trees (XGBoost). Labels are integer-encoded internally.
+
+    Everything but the number of trees defaults to the library's own value. Training is
+    deterministic unless ``subsample`` or ``colsample_bynode`` is below 1.
+    """
 
     default_threshold = 0.0  # log-odds
     uses_attack_labels = True
 
     def __init__(
-        self, *, n_estimators: int = 200, max_depth: int = 6, learning_rate: float = 0.3
+        self,
+        *,
+        n_estimators: int = 200,
+        max_depth: int = 6,
+        learning_rate: float = 0.3,
+        min_child_weight: float = 1.0,
+        subsample: float = 1.0,
+        colsample_bynode: float = 1.0,
+        reg_lambda: float = 1.0,
+        random_state: int = 0,
     ) -> None:
-        self.n_estimators = n_estimators
-        self.max_depth = max_depth
-        self.learning_rate = learning_rate
+        self.settings = {
+            "n_estimators": n_estimators,
+            "max_depth": max_depth,
+            "learning_rate": learning_rate,
+            "min_child_weight": min_child_weight,
+            "subsample": subsample,
+            "colsample_bynode": colsample_bynode,
+            "reg_lambda": reg_lambda,
+            "random_state": random_state,
+        }
         self._model = None
         self._encoder = None
 
@@ -163,14 +183,7 @@ class XGBoost:
 
         self._encoder = LabelEncoder()
         y_enc = self._encoder.fit_transform(np.asarray(y))
-        self._model = XGBClassifier(
-            n_estimators=self.n_estimators,
-            max_depth=self.max_depth,
-            learning_rate=self.learning_rate,
-            tree_method="hist",
-            n_jobs=-1,
-            verbosity=0,
-        )
+        self._model = XGBClassifier(**self.settings, tree_method="hist", n_jobs=-1, verbosity=0)
         self._model.fit(_as_matrix(X), y_enc)
         return self
 
@@ -366,16 +379,18 @@ class IsolationForest:
 
 
 def detection_panel(
-    seed: int = 0, mlp: Mapping[str, Any] | None = None
+    seed: int = 0,
+    mlp: Mapping[str, Any] | None = None,
+    xgboost: Mapping[str, Any] | None = None,
 ) -> dict[str, Callable[[], ScoringModel]]:
     """Builders for the detectors E1, E3 and E5 compare, with E1's settings.
 
     ``seed`` changes the models that train randomly. XGBoost (as configured) and
-    logistic regression are deterministic and ignore it. ``mlp`` overrides settings of
-    the neural network, to test whether a result depends on them.
+    logistic regression are deterministic and ignore it. ``mlp`` and ``xgboost`` override
+    settings of those two, to test whether a result depends on them.
     """
     return {
-        "xgboost": lambda: XGBoost(n_estimators=200, max_depth=6),
+        "xgboost": lambda: XGBoost(random_state=seed, **(xgboost or {})),
         "random_forest": lambda: RandomForest(n_estimators=100, random_state=seed),
         "sklearn_logreg": SklearnLogisticRegression,
         "mlp": lambda: MLP(random_state=seed, **(mlp or {})),

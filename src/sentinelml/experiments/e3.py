@@ -34,7 +34,9 @@ from sentinelml.models.scoring import (
     OPERATING_POINTS,
     ScoringModel,
     binary_labels,
+    budget_thresholds,
     operating_thresholds,
+    recall_at,
     roc_auc,
 )
 
@@ -51,6 +53,7 @@ class Detection:
 
     n: int
     recall: dict[str, float]  # by operating point
+    budget_recall: float  # average over scoring.BUDGETS (0.01 % to 1 % false alarms)
     auc: float
 
 
@@ -105,6 +108,7 @@ class _Detector:
         val, test = tables["val"], tables["test"]
         self.model = model
         self.thresholds = operating_thresholds(model, val.X, val.y)
+        self.budget_thresholds = budget_thresholds(model.attack_scores(val.X[val.y == BENIGN]))
         self.benign = model.attack_scores(test.X[test.y == BENIGN])
         self.benign_fpr = self._rates(self.benign)
 
@@ -114,7 +118,12 @@ class _Detector:
     def detect(self, scores: np.ndarray) -> Detection | None:
         if len(scores) == 0:
             return None
-        return Detection(len(scores), self._rates(scores), roc_auc(scores, self.benign))
+        return Detection(
+            n=len(scores),
+            recall=self._rates(scores),
+            budget_recall=float(recall_at(self.budget_thresholds, scores).mean()),
+            auc=roc_auc(scores, self.benign),
+        )
 
 
 class _Experiment:

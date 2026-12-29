@@ -448,3 +448,24 @@ others (`MLP` in `sentinelml.models.zoo`), so every experiment can run it.
    on the strength of E3 would be tuning on test data. Choosing a model for unseen attacks needs its
    own procedure: leave families out and score validation data. That applies to XGBoost too, whose
    settings were never tuned for anything.
+
+## D27 — Tuning XGBoost for attacks it was never trained on
+Acts on D26 item 8. XGBoost's settings had never been tuned for anything. The aim is to catch new
+attacks with fewer false alarms than the 1 % setting costs (D25).
+
+1. **Tuning on validation data is not enough to be honest here.** The validation and test flows of an
+   attack are random parts of the same run (D13), so settings that suit a family's validation flows
+   suit its test flows too. The family has to be kept out of the choice, not only out of training.
+2. **So every model leaves out two families and is scored on both**
+   (`sentinelml.experiments.tuning`). All 15 pairs of the six larger families choose the final
+   settings. To judge what tuning is worth on a new attack F, settings are also chosen from the pairs
+   that contain F, by how well they catch the *other* family, and those are then tested on F.
+3. **The score is the share caught, averaged over false-alarm budgets from 0.01 % to 1 %**, evenly
+   spaced in log. That range runs from about what the 50 % cut-off costs to what the exported model
+   allows. One budget alone would be a poor guide: many flows share a score, so a large part of a
+   family can flip from missed to caught at a single threshold.
+4. **The rule was committed before the first run** (`scripts/tune_xgboost.py`). A setting may lose at
+   most half a percentage point of the known attacks. Of those within one point of the best score,
+   the cheapest for the C++ engine wins. It replaces the current settings only if settings chosen
+   without a family beat the current ones on that family's test flows, on average over the six, in
+   all five refits.
