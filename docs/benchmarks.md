@@ -154,7 +154,7 @@ PYTHONPATH=src python scripts/bench_xgboost.py $D $M.ubj --iters 12
 
 ## Memory (2026-12-29)
 
-**Scoring takes the C++ engine about 2 MB on top of the flows themselves.** Peak memory footprint of the
+**Scoring takes the C++ engine 2 to 3 MB on top of the flows themselves.** Peak memory footprint of the
 whole process, 4 threads, median of 5 runs that differed by a few MB at most:
 
 | scorer | one tick (1,024 flows, 0.3 MB) | whole test split (359,977 flows, 119.5 MB) |
