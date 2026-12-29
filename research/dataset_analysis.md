@@ -469,6 +469,31 @@ scoring is the median of five passes.
   PR-AUC of each other, yet they behave very differently on attacks they were not trained on (E3,
   finding 5).
 
+### The one attack the shipped detector misses (2026-12-29)
+
+At the exported threshold (D25) XGBoost misses 1 of 81,331 attacks. **It looks like an ordinary clock
+check.** The flow is labelled PortScan: UDP to port 123, one packet each way, 48 bytes in both
+directions, which is the size of a plain NTP request and its reply. Benign flows with the same port,
+packet counts and sizes: 960 in the test split and 7,682 in training, where no attack has them. Either the
+scanner sent a real NTP request or the label is wrong. The processed data cannot say which.
+
+```bash
+./build/release/cpp/sentinel_score models/cicids2017_e1_xgboost.stm \
+    data/processed/cicids2017_improved/test.f32 4 results/cpp_margins.f32
+python - <<'PY'
+import numpy as np
+D = "data/processed/cicids2017_improved/"
+for split in ("train", "test"):
+    x = np.fromfile(D + split + ".f32", "<f4").reshape(-1, 83)
+    attack = np.array(open(D + split + ".labels").read().split()) != "Benign"
+    # port, protocol, packets out and back, bytes out and back
+    ntp = (x[:, [0, 1, 3, 4, 5, 6]] == [123, 17, 1, 1, 48, 48]).all(axis=1)
+    print(split, "benign", (ntp & ~attack).sum(), "attack", (ntp & attack).sum())
+missed = attack & (-np.fromfile("results/cpp_margins.f32", "<f4") <= -9.29915)
+print("missed", missed.sum(), "of them clock checks", (missed & ntp).sum())
+PY
+```
+
 ## E2 — coarse attack-family multiclass (2026-12-25)
 
 E1 asks "attack or not"; E2 asks "which family". Canonical labels are collapsed to
