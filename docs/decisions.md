@@ -449,9 +449,10 @@ others (`MLP` in `sentinelml.models.zoo`), so every experiment can run it.
    own procedure: leave families out and score validation data. That applies to XGBoost too, whose
    settings were never tuned for anything.
 
-## D27 — Tuning XGBoost for attacks it was never trained on
-Acts on D26 item 8. XGBoost's settings had never been tuned for anything. The aim is to catch new
-attacks with fewer false alarms than the 1 % setting costs (D25).
+## D27 — Tuning XGBoost for attacks it was never trained on: designed, then skipped
+**Not carried out, so there is no result and XGBoost's settings remain untuned (item 5).** The design
+is kept because it answers D26 item 8. The aim was to catch new attacks with fewer false alarms than
+the 1 % setting costs (D25).
 
 1. **Tuning on validation data is not enough to be honest here.** The validation and test flows of an
    attack are random parts of the same run (D13), so settings that suit a family's validation flows
@@ -469,3 +470,7 @@ attacks with fewer false alarms than the 1 % setting costs (D25).
    the cheapest for the C++ engine wins. It replaces the current settings only if settings chosen
    without a family beat the current ones on that family's test flows, on average over the six, in
    all five refits.
+5. **Skipped on 2026-12-28.** The only run was stopped after 16 of its 30 training sets. The script
+   saves at the end, so nothing was kept, and no scores were seen. Whether tuning would help is
+   therefore unknown. To pick it up again, run `scripts/tune_xgboost.py` (about 22 minutes, judging
+   by the part that ran) and then `scripts/check_xgboost_tuning.py`. The rule in item 4 still stands.
