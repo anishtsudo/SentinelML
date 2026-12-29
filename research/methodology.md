@@ -1,8 +1,14 @@
 # Experimental Methodology
 
-Status: **proposed**. Source tags (S1–S6) refer to [dataset_analysis.md](dataset_analysis.md).
-Nothing here has been measured yet. Every number is either cited or a
-back-of-envelope estimate, and estimates are labelled as such.
+Status: **the plan, written before any experiment**, with notes added where something was run or
+decided differently. Results are in [dataset_analysis.md](dataset_analysis.md), which also explains the
+source tags (S1–S6), and decisions in [../docs/decisions.md](../docs/decisions.md). Numbers here are
+cited or estimated, not measured, unless a note says so.
+
+Two larger changes from the plan:
+- **The main split** is by time for benign traffic only. Attacks are divided at random by whole
+  connections, because each attack was one short burst (D13).
+- **Storage** is plain float32 files, not Parquet, written with the standard library alone (D8, D9).
 
 ## Guiding principles
 

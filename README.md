@@ -15,31 +15,31 @@ Apple clang 21, Python 3.12. Run `python -m sentinelml.env` for the full report.
 
 | Phase | Component | State |
 |---|---|---|
-| 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
-| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest, materialize; 131 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed float32 materialization ready |
+| 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 289 Python tests, 75 C++ tests (release and sanitizer builds) |
+| 2 | Data processing engine (CICIDS2017, UNSW-NB15) | done — standard-library pipeline (profile, labels, dedup, split, ingest, materialize) run on the full corrected CICIDS2017 (2.1 M flows, about 49 s, 1.15 GB of memory). Benign traffic is split by time, attacks by whole connections. UNSW-NB15 is loaded for the cross-network test. Findings in [research/dataset_analysis.md](research/dataset_analysis.md) |
 | 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | all models in — XGBoost is the detector: macro-F1 0.9998 benign vs attack (E1) and 0.8736 by attack family (E2), ahead of the neural network, slightly on known attacks and clearly on unseen ones — see [research/dataset_analysis.md](research/dataset_analysis.md). It does **not** transfer to another network (E5, ROC-AUC 1.00 → 0.70) and reliably catches only lookalikes of attacks it knows (E3). Four testbed features alone nearly match the full model, so the high score says little about understanding attacks (E6). Planned but not run: autoencoder (E4), random-split reference |
-| 4 | C++ inference engine (batching, threads, layout, NEON) | in progress — linear (`.slm`, NEON) and XGBoost (`.stm`) models served through one batched, multi-threaded engine; XGBoost output matches the original on all 359,977 test rows (0 label differences); trees scored 16 rows in lockstep, branch-free; alert threshold stored in the model file and set from normal traffic |
-| 5 | Benchmarking framework | in progress — `sentinel_bench` thread scaling plus Python and XGBoost baselines. 8 threads: linear ~294 M rows/s, XGBoost ~10.8 M rows/s, ~2.3× faster than XGBoost's own predictor — see [docs/benchmarks.md](docs/benchmarks.md) |
-| 6 | Streaming replay prototype | in progress — `sentinel_stream` replays micro-batch ticks with per-tick latency and optional pacing. Median for a 1,024-flow tick: linear ~5 µs (1 thread), XGBoost ~140 µs (4 threads) — see [docs/benchmarks.md](docs/benchmarks.md) |
+| 4 | C++ inference engine (batching, threads, layout, NEON) | done — linear (`.slm`, NEON) and XGBoost (`.stm`) models served through one batched, multi-threaded engine; XGBoost output matches the original on all 359,977 test rows (0 label differences); trees scored 16 rows in lockstep, branch-free; alert threshold stored in the model file and set from normal traffic |
+| 5 | Benchmarking framework | done — `sentinel_bench` thread scaling plus Python and XGBoost baselines. 8 threads: linear ~294 M rows/s, XGBoost ~10.8 M rows/s, ~2.3× faster than XGBoost's own predictor — see [docs/benchmarks.md](docs/benchmarks.md) |
+| 6 | Streaming replay prototype | done — `sentinel_stream` replays micro-batch ticks with per-tick latency and optional pacing. Median for a 1,024-flow tick: linear ~5 µs (1 thread), XGBoost ~140 µs (4 threads) — see [docs/benchmarks.md](docs/benchmarks.md) |
 
 ## Layout
 
 ```
-src/sentinelml/      Python package (data, models, benchmarks — added per phase)
+src/sentinelml/      Python package: data pipeline, models, experiments
 src/sentinelml/data/ Data pipeline (stdlib-only): profile.py, labels.py, split.py, dedup.py, ingest.py;
                      table.py and unsw.py load full-scale data and need numpy
 tests/python/        pytest suites
 cpp/include/sentinel Public C++ headers for the inference engine
 cpp/src/             C++ implementation
 cpp/tests/           GoogleTest suites
-cpp/tools/           Small C++ executables (sentinel_info, later benchmark drivers)
+cpp/tools/           C++ executables: sentinel_score, sentinel_bench, sentinel_stream, sentinel_info
 configs/             Experiment configurations
 data/raw/            Downloaded datasets (git-ignored)
-data/processed/      Cleaned Parquet caches (git-ignored)
+data/processed/      Model-ready float32 matrices and labels (git-ignored)
 results/             Benchmark output (git-ignored; curated summaries go in docs/)
 docs/                Engineering decisions and write-ups
 research/            Dataset analysis and experimental methodology (with sources)
-scripts/             Setup and verification scripts
+scripts/             Setup, experiment, export and benchmark scripts
 ```
 
 ## Setup (macOS, Apple Silicon)
@@ -70,7 +70,7 @@ models and `matplotlib`/`pyarrow`.
 ## Data pipeline (stages 1–3, stdlib-only)
 
 The whole pipeline is **standard-library only** — no third-party packages, no
-dataset — so it runs on any CPython ≥ 3.11 with nothing installed:
+dataset — so it runs on any CPython ≥ 3.12 with nothing installed:
 
 - `profile.py` — streaming read-only CSV profiler (§3.2)
 - `labels.py` — raw-label → canonical class + family mapping, with `- Attempted`
