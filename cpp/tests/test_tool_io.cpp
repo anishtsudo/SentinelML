@@ -2,11 +2,14 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "sentinel/linear_model.hpp"
@@ -46,6 +49,25 @@ void expect_alerts_above(Model model, float log_odds) {
 }
 
 }  // namespace
+
+TEST(ToolIo, ReadsFeatureFilesExactly) {
+    const fs::path path = fs::path{::testing::TempDir()} / "sentinel_read_f32.f32";
+    const auto write = [&](std::span<const float> values, std::string_view extra = {}) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(values.data()),
+                  static_cast<std::streamsize>(values.size_bytes()));
+        out.write(extra.data(), static_cast<std::streamsize>(extra.size()));
+    };
+    const std::vector<float> values{0.0f, -1.5f, 3.25e8f, std::numeric_limits<float>::infinity()};
+    write(values);
+    EXPECT_EQ(tools::read_f32(path.string()), values);
+    write({});
+    EXPECT_TRUE(tools::read_f32(path.string()).empty());
+    write(values, "ab");  // cut off in the middle of a number
+    EXPECT_THROW((void)tools::read_f32(path.string()), std::runtime_error);
+    fs::remove(path);
+    EXPECT_THROW((void)tools::read_f32(path.string()), std::runtime_error);
+}
 
 TEST(ToolIo, FindsTheAlertOptionAnywhere) {
     const auto args = parse({"model.stm", "--alert-above", "-9.25", "test.f32", "8"});

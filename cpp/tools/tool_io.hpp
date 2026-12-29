@@ -5,10 +5,8 @@
 
 #include <array>
 #include <cstddef>
-#include <cstring>
 #include <fstream>
 #include <ios>
-#include <iterator>
 #include <optional>
 #include <ostream>
 #include <stdexcept>
@@ -54,19 +52,26 @@ struct Args {
 }
 
 // Read a raw float32 matrix. The .f32 format is little-endian and these tools
-// target little-endian hosts (Apple Silicon), so the bytes map directly.
+// target little-endian hosts (Apple Silicon), so the bytes map directly. They are read
+// straight into the result: the features are by far the largest thing in memory, and a
+// second copy would double the footprint.
 [[nodiscard]] inline std::vector<float> read_f32(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) {
         throw std::runtime_error("cannot open features file: " + path);
     }
-    const std::vector<char> raw(
-        (std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (raw.size() % sizeof(float) != 0) {
+    const std::streamoff bytes = in.tellg();
+    if (bytes < 0) {
+        throw std::runtime_error("features must be a regular file: " + path);
+    }
+    if (bytes % static_cast<std::streamoff>(sizeof(float)) != 0) {
         throw std::runtime_error("features file size is not a multiple of 4 bytes");
     }
-    std::vector<float> values(raw.size() / sizeof(float));
-    std::memcpy(values.data(), raw.data(), raw.size());
+    std::vector<float> values(static_cast<std::size_t>(bytes) / sizeof(float));
+    in.seekg(0);
+    if (!in.read(reinterpret_cast<char*>(values.data()), bytes)) {
+        throw std::runtime_error("cannot read features file: " + path);
+    }
     return values;
 }
 

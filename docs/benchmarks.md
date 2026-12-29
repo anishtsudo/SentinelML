@@ -1,8 +1,7 @@
 # Benchmarks
 
 Measured performance of the SentinelML inference engine. Numbers are honest,
-reproducible measurements — not targets — and are preliminary until the Phase 5
-harness grows (persistent thread pool, more workloads, cross-dataset models).
+reproducible measurements, not targets.
 
 ## Environment
 
@@ -151,6 +150,32 @@ PYTHONPATH=src python scripts/check_tree_parity.py $D $M.stm results/cpp_margins
 ./build/release/cpp/sentinel_bench $M.stm $D/test.f32 1,2,4,8 15 2
 PYTHONPATH=src python scripts/bench_xgboost.py $D $M.ubj --iters 12
 ./build/release/cpp/sentinel_stream $M.stm $D/test.f32 1024 4
+```
+
+## Memory (2026-12-29)
+
+**Scoring takes the C++ engine about 2 MB on top of the flows themselves.** Peak memory footprint of the
+whole process, 4 threads, median of 5 runs that differed by a few MB at most:
+
+| scorer | one tick (1,024 flows, 0.3 MB) | whole test split (359,977 flows, 119.5 MB) |
+|---|--:|--:|
+| C++ engine, linear | 1.5 MB | 122 MB |
+| **C++ engine, XGBoost** | **2.0 MB** | **122 MB** |
+| XGBoost in Python | 97 MB | 217 MB |
+| Python with numpy and XGBoost loaded, scoring nothing | 95 MB | 92 MB |
+
+- Nearly all of Python's extra memory is the interpreter and its libraries, not XGBoost's predictor.
+  A C++ program calling XGBoost's own library would do better than 97 MB. We did not measure one.
+- *This measurement found a waste in our tools.* They read a feature file byte by byte into a growing buffer
+  and then copied it, so the whole split took 375 MB, more than Python. They now read it straight into
+  place. Scores are byte-identical. The timings on this page are unaffected, because they start after loading.
+- The whole split still has to fit in memory. `sentinel_stream` loads it first and then replays it.
+
+Reproduce:
+
+```bash
+PYTHONPATH=src python scripts/bench_memory.py data/processed/cicids2017_improved \
+    models/cicids2017_e1_xgboost models/cicids2017_e1_logreg.slm
 ```
 
 ## Streaming replay (Phase 6)
