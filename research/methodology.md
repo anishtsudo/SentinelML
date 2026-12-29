@@ -102,7 +102,7 @@ attack class in the wild". E3 and the cross-dataset experiment cover the latter.
 | E3 | Unseen-attack generalisation | Leave-one-family-out on E1's splits | Binary RF / XGBoost / MLP | Does a supervised model flag attack families it never saw? **Run 2026-12-25: reliably only lookalikes of known ones, and the MLP far fewer than the trees** (dataset_analysis.md) |
 | E4 | Anomaly detection | Train on benign only (Monday + benign train blocks); test on E1 test | Isolation Forest, autoencoder | How do unsupervised detectors compare, without attack labels? |
 | E5 | Cross-dataset | Train CICIDS2017, test UNSW-NB15 (and reverse) | Best of E1 | Do models generalise across networks? **Run 2026-12-25: they do not** (dataset_analysis.md) |
-| E6 | Feature ablations | E1 | Best of E1 | ± Destination Port; ± fingerprint-like features (Init Win bytes, header lengths) |
+| E6 | Feature ablations | E1 | Best of E1 | ± Destination Port; ± fingerprint-like features (Init Win bytes, header lengths). **Run 2026-12-28: none is needed, but port, windows and smallest header alone catch 99.8 % of attacks** (dataset_analysis.md) |
 
 ### Metrics
 
@@ -235,8 +235,9 @@ model-ready float32 matrices (built on demand, train/val/test)
   - raw integer code for tree models;
   - one-hot encoding for LR and MLP. *Not done:* TCP and UDP are 99.9 % of training
     flows, and for two values one number carries what two indicator columns would (D26).
-- **Destination port** is excluded from the primary feature set (dataset_analysis
-  §5.4) and tested in ablation E6.
+- **Destination port** was to be excluded from the primary feature set (dataset_analysis
+  §5.4). *Not done:* it is a feature, because port-scan probes differ only by port (D11).
+  E6 tests the detector without it.
 - IPs, flow ID, source port and timestamp: metadata only.
 
 ### 3.6 Missing and infinite values
@@ -313,7 +314,7 @@ embargo) behave as specified. Tests never need the real dataset.
 | D-B | `Attempted` flows | Relabel as Benign (authors' guidance, S4); sensitivity run with them dropped | Decided against the recommendation in docs/decisions.md D10 and D24: they stay attacks. E3 has the runs with them dropped and as benign |
 | D-C | DoS Hulk (ineffective attack, S3) | Keep in primary run (S4 keeps the label); ablation without it | — |
 | D-D | Task granularity / tiny classes | Binary + coarse-family multi-class; classes with <30 test flows reported qualitatively; Heartbleed and SQLi used mainly in E3 | Per-class counts after dedup and embargo |
-| D-E | Destination port | Exclude; ablation E6 | — |
+| D-E | Destination port | Exclude; ablation E6 | Decided against the recommendation in docs/decisions.md D11: it stays. E6 has the runs without it |
 | D-F | Duplicate policy | Keep earliest exact duplicate; drop conflicting groups | Profile counts |
 | D-G | Cross-dataset feature space (UNSW-NB15 uses different extraction tooling, so its features don't match CICFlowMeter's) | Defer to its own phase. Options: (a) run the same CICFlowMeter on UNSW-NB15 PCAPs (most rigorous, large download, Java toolchain); (b) map a small common feature subset (cheap, weak) | Resolved in docs/decisions.md D23: CIC-UNSW-NB15 is already extracted with CICFlowMeter |
 | D-H | NaN/Inf and scaling policy | §3.6 proposal | Profile results |

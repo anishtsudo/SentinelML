@@ -474,3 +474,22 @@ the 1 % setting costs (D25).
    saves at the end, so nothing was kept, and no scores were seen. Whether tuning would help is
    therefore unknown. To pick it up again, run `scripts/tune_xgboost.py` (about 22 minutes, judging
    by the part that ran) and then `scripts/check_xgboost_tuning.py`. The rule in item 4 still stands.
+
+## D28 — Feature ablations (E6): keep all 83 features, change what the score may claim
+Result (research/dataset_analysis.md): without the port, the machine fingerprints or the resets
+XGBoost stays above 99.9 % of attacks caught, yet the port, two window sizes and the smallest header
+alone already catch 99.8 % with 0.3 % false alarms.
+
+1. **The detector keeps all 83 features.** Dropping the port costs 8 points of Bot detection. Dropping
+   the fingerprints raises false alarms from 24 to 152, does not make unseen attacks easier to catch
+   (E3), and helps on the other network without making it usable (E5). Nothing is gained by removing
+   them on this data.
+2. **E1's 0.9998 must be quoted together with this.** Four features that describe the lab's machines
+   and tools reach 0.9958, so the benchmark cannot tell a detector that understands attacks from one
+   that recognises the lab. A detector meant for a new network should be tested without these features there.
+3. **Ablations are scored on new flows as well.** Features decide what counts as a duplicate (D11), so
+   dropping one can turn test rows into copies of training rows: 95 % of port scans without the port.
+   Any later feature change needs the same check (`sentinelml.experiments.e6.new_flows`).
+4. **Possibly mislabelled scans are left alone.** 23 / 842 / 388 benign flows (train / val / test) look
+   like port scans recorded from the wrong side. Checking needs the IP addresses in the raw files, and
+   with all features present they cost the detector almost nothing (24 false alarms in total).

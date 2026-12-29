@@ -198,13 +198,14 @@ and Bot from 0.60 to 0.99 [S3, Table II].
   learn "this IP is bad" [S1, S6 "spurious correlations"].
 - **Destination port** is "up for debate" [S3]. Our view: in this testbed it is
   strongly confounded. For example, Heartbleed targets port 444 only because of how
-  the testbed was configured [S1]. We exclude it from the primary feature set and
-  test it as an ablation.
+  the testbed was configured [S1]. The plan was to exclude it from the primary feature
+  set. It stays in, because port-scan probes differ only by port (docs/decisions.md D11),
+  and E6 below measures what that costs.
 - **Timestamps** stay in the data, because the temporal split needs them, but never
   as features.
-- **[VERIFY]** whether behavioural features act as host fingerprints, such as
-  `Init Win bytes` (OS-specific TCP window). This is a softer form of IP leakage;
-  check it with feature importance and per-host error analysis.
+- **Some features do act as host fingerprints**, such as `Init Win bytes` (OS-specific
+  TCP window). This is a softer form of IP leakage. E6 below: with the port, two windows
+  and the smallest header are enough to catch 99.8 % of attacks.
 
 ### 5.5 Missing, infinite and malformed values
 
@@ -708,3 +709,75 @@ training seeds as tuned, three for the other settings):
 
 Reproduce with `scripts/run_e3_unseen.py`: `--drop`, `--attempts`, `--repeats 5 --train-fraction 0.5`,
 `--pairs`, `--models mlp --repeats 5 --jobs 5` and `--mlp` give the variants above.
+
+## E6 — feature ablations: what the near-perfect score rests on (2026-12-28)
+
+**The detector does not need the features that identify the testbed, but four of them are nearly
+enough on their own. So a near-perfect score on CICIDS2017 does not show that a model has learned
+what attacks look like.** XGBoost was retrained without three groups of features, and on nothing but
+the first two (`scripts/run_e6_ablations.py`):
+
+- **port**: the destination port, since each attack had its own target service;
+- **fingerprints**: starting window sizes, smallest header and header lengths, which depend on the
+  machine's operating system (the group E3 and E5 leave out);
+- **resets**: the three reset-flag features, which say that a connection failed.
+
+| trained on | features | attacks missed, of 81,331 | false alarms, of 278,646 | caught at 0.1 % budget | at 1 % |
+|---|--:|--:|--:|--:|--:|
+| **all features** | 83 | 38 (36–46) | 24 (23–28) | 99.99 % | 100.00 % |
+| without port | 82 | 65 (69–82) | 90 (87–97) | 99.96 % | 99.99 % |
+| without fingerprints | 78 | 28 (29–47) | 152 (155–321) | 99.94 % | 100.00 % |
+| without port and fingerprints | 77 | 69 (68–86) | 97 (96–448) | 99.94 % | 99.97 % |
+| without resets | 80 | 37 (36–44) | 21 (24–40) | 99.97 % | 99.99 % |
+| without all three | 74 | 70 (71–86) | 494 (492–501) | **65.36 %** | 99.99 % |
+| only port | 1 | 1,634 | 34,288 | 22.17 % | 29.25 % |
+| only port and fingerprints | 6 | 108 (106–121) | 294 (291–302) | 99.40 % | 100.00 % |
+| **only port, two windows, smallest header** | **4** | **175** (176–180) | **886** (1,568–1,573) | 54.18 % | 99.92 % |
+
+Fitted once on the full train split. In brackets, the range over five refits on random halves of it,
+which have half the data and so tend to be slightly worse. The first two count columns use the model's
+own cut-off; budgets are set on benign validation flows.
+
+**1. No single group carries the result.** Without any one of them XGBoost still misses fewer than 1 in
+1,000 attacks, because other features stand in. The price is small but real: by the rule fixed
+beforehand (lower PR-AUC on new flows in all five refits) every variant is worse than all features.
+The one family that suffers is Bot. Without the port, 92 % of its test flows are caught instead of all.
+
+**2. Four features that describe machines and tools, not what an attack does, nearly solve the
+benchmark.** The port,
+the two starting windows and the smallest header catch 99.8 % of attacks with 0.3 % false alarms, a
+macro-F1 of 0.9958. Logistic regression reaches 0.9831 with all 83. The reason is the testbed: practically
+all brute force and web attacks and 97 % of DoS flows open with a window of 29200, against 13 % of benign
+flows, and 61 % of port scans open with 1024, against 0.001 %. No model is even needed for some
+families: flagging every combination of these four values that occurs in training on attacks and never
+on benign flows catches 98.8 % of port scans and 99.4 % of brute force with no false alarm at all. (It
+catches only 0.7 to 4.4 % of DDoS, DoS and web attacks, whose combinations also occur in benign
+traffic.) This fits E5, where the detector fails on another network.
+
+**3. High importance did not mean the model depends on it.** The reset count supplies 62 % of the
+model's total gain, and in the original data it was a known shortcut for Bot [S3]. Yet leaving all
+three reset features out changes almost nothing (37 missed, 21 false alarms).
+
+**4. Without all three groups a strict budget collapses, and the labels may be the cause.** Of the 494
+false alarms, 388 come from empty, reset connections whose *replying* side opened with a window of
+1024. They look like port scans recorded from the wrong side and labelled benign. There are 842 of them
+in validation, 0.31 % of its benign flows, so they alone use up a 0.1 % budget. We cannot confirm the
+suspicion, because the processed data has no IP addresses.
+
+**How the comparison was kept fair.** Duplicates were removed with all features present, and port-scan
+probes differ only by port. Without the port, 23,458 of the 24,611 test scans (95 %) are exact copies of
+training rows, so a good score there could be memory. Every variant was therefore also scored only on
+test flows that stay new without all three groups, the same 57,716 attacks and 278,446 benign flows for
+each. The picture is the same (all features 35 missed and 24 false alarms; without port 65 and 90;
+without all three 70 and 464; the four features 164 and 886).
+
+**Limits.**
+- The two header lengths are sums over a flow's packets (8 to 40 bytes each), so the "fingerprints"
+  group also measures flow size. That is why the four-feature variant leaves them out.
+- The variants without resets and with four features were added after a first run of the others, which
+  showed the reset count at the top.
+- Removing features cannot prove the rest are clean. Timing or packet sizes could identify the testbed
+  too, and all attacks still come from the same few machines.
+
+Reproduce with `scripts/run_e6_ablations.py` (tables) and `scripts/diagnose_e6.py` (windows, lookup and
+scan-like flows).

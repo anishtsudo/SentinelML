@@ -17,7 +17,7 @@ Apple clang 21, Python 3.12. Run `python -m sentinelml.env` for the full report.
 |---|---|---|
 | 1 | Project setup (Python env, C++/CMake toolchain, tests) | done — 7 pytest + 28 GoogleTest passing (release & ASan) |
 | 2 | Data processing engine (CICIDS2017, UNSW-NB15) | in progress — research + methodology drafted ([research/](research/)); stdlib pipeline (profile, labels, dedup, split, ingest, materialize; 131 tests) run on the full CNS2022 improved dataset (2.1M rows, ~49s, ~1.15GB) — findings in [research/dataset_analysis.md](research/dataset_analysis.md); hybrid split (temporal for Benign, group-aware for attacks); typed float32 materialization ready |
-| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | all models in — XGBoost is the detector: macro-F1 0.9998 benign vs attack (E1) and 0.8736 by attack family (E2), ahead of the neural network, slightly on known attacks and clearly on unseen ones — see [research/dataset_analysis.md](research/dataset_analysis.md). It does **not** transfer to another network (E5, ROC-AUC 1.00 → 0.70) and reliably catches only lookalikes of attacks it knows (E3). Planned but not run: autoencoder (E4), random-split reference, feature ablations (E6) |
+| 3 | Detection engine (LR, RF, XGBoost, MLP, Isolation Forest) | all models in — XGBoost is the detector: macro-F1 0.9998 benign vs attack (E1) and 0.8736 by attack family (E2), ahead of the neural network, slightly on known attacks and clearly on unseen ones — see [research/dataset_analysis.md](research/dataset_analysis.md). It does **not** transfer to another network (E5, ROC-AUC 1.00 → 0.70) and reliably catches only lookalikes of attacks it knows (E3). Four testbed features alone nearly match the full model, so the high score says little about understanding attacks (E6). Planned but not run: autoencoder (E4), random-split reference |
 | 4 | C++ inference engine (batching, threads, layout, NEON) | in progress — linear (`.slm`, NEON) and XGBoost (`.stm`) models served through one batched, multi-threaded engine; XGBoost output matches the original on all 359,977 test rows (0 label differences); trees scored 16 rows in lockstep, branch-free; alert threshold stored in the model file and set from normal traffic |
 | 5 | Benchmarking framework | in progress — `sentinel_bench` thread scaling plus Python and XGBoost baselines. 8 threads: linear ~294 M rows/s, XGBoost ~10.8 M rows/s, ~2.3× faster than XGBoost's own predictor — see [docs/benchmarks.md](docs/benchmarks.md) |
 | 6 | Streaming replay prototype | in progress — `sentinel_stream` replays micro-batch ticks with per-tick latency and optional pacing. Median for a 1,024-flow tick: linear ~5 µs (1 thread), XGBoost ~140 µs (4 threads) — see [docs/benchmarks.md](docs/benchmarks.md) |
@@ -125,6 +125,8 @@ models drop into the exact same harness.
   classification, reporting macro-F1, weighted-F1 and per-family recall
 - `sentinelml.experiments.e3` / `.e5` — **E3** (attack families left out of training)
   and **E5** (train on one network, test on another)
+- `sentinelml.experiments.e6` — **E6** runner: the detector without features that identify
+  the testbed, and on them alone
 - `sentinelml.models.zoo` — scikit-learn (logistic regression, random forest, neural
   network, isolation forest) and XGBoost behind the same interface; requires the conda env
 - `sentinelml.models.export` / `.tree_export` — serialise a trained model to the
@@ -146,6 +148,9 @@ PYTHONPATH=src python scripts/run_e2_zoo.py <out_dir> --max-train-rows 0 \
 PYTHONPATH=src python scripts/tune_mlp.py <out_dir>
 PYTHONPATH=src python scripts/run_e1_scores.py <out_dir> --models mlp --seeds 5 --jobs 4
 PYTHONPATH=src python scripts/run_e3_unseen.py <out_dir> --models mlp --repeats 5 --jobs 4
+
+# feature ablations (about two minutes)
+PYTHONPATH=src python scripts/run_e6_ablations.py <out_dir> --json results/e6_xgboost.json
 ```
 
 **E1 (binary), full 1.09M-row train / 360k-row test:** XGBoost and random forest are
@@ -163,7 +168,7 @@ Macro-F1 is capped at 8/9 ≈ 0.889 because Heartbleed has zero test support und
 D13 split.
 
 Those near-perfect in-dataset scores reflect how separable CICIDS2017 is, not
-real-world accuracy, and E5 shows it.
+real-world accuracy, and E5 and E6 show it.
 
 **E5 (cross-dataset):** trained on CICIDS2017 and tested on UNSW-NB15, XGBoost falls from
 ROC-AUC 1.0000 to **0.697**, and to **0.388** in the other direction (0.5 is guessing). At its
@@ -180,6 +185,12 @@ exporting, `--alert-above` when scoring ([decisions D25](docs/decisions.md)). Th
 on known attacks, catches 0.5 to 62 % of those same families at 1 % false alarms. Log-scaled inputs
 close most of that gap for brute force and web attacks but not for DoS, port scans and Bot, so
 XGBoost stays the detector ([D26](docs/decisions.md)).
+
+**E6 (feature ablations):** the detector does not need the destination port, the features that
+fingerprint a machine or the reset flags: without any one group it still catches over 99.9 % of
+attacks. But the port, two TCP window sizes and the smallest header *alone* catch 99.8 % at 0.3 % false
+alarms (macro-F1 0.9958). They describe the lab's machines and tools, not what an attack does, so
+a near-perfect score on this dataset does not show that a model understands attacks ([D28](docs/decisions.md)).
 
 Full tables and caveats in [research/dataset_analysis.md](research/dataset_analysis.md).
 
