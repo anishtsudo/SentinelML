@@ -32,5 +32,5 @@ No force-pushes, history rewrites, or branch deletions on shared branches.
 
 ## Documentation
 
-README status table and `docs/decisions.md` are updated in the same commit as the
-change they describe.
+The table in `docs/guide.md` ("What was built") and `docs/decisions.md` are updated in the same
+commit as the change they describe.
