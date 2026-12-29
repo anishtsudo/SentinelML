@@ -2,13 +2,13 @@
 
 ![41-second demo. SentinelML replays 359,977 recorded network flows: it catches 81,330 of 81,331 attacks and raises 2,346 false alarms on 278,646 normal flows. It then shows the engine's speed and memory use, and where the detector falls short.](docs/demo.gif)
 
-**SentinelML learns what network attacks look like and flags them in live-speed traffic, on one ordinary
-Mac with no GPU.** It covers the whole path: cleaning 2.1 million recorded network flows, comparing five
+**SentinelML learns what network attacks look like and flags them in real time, on one ordinary Mac with
+no GPU.** It covers the whole path: cleaning 2.1 million recorded network flows, comparing five
 detection models, serving the best one from a C++ engine written for this project, and measuring honestly
 where it fails. The goal is the best detection for the least time, memory and compute.
 
-The demo is made from real output of the engine ([how](scripts/make_demo.py)) and is also available as a
-[sharper video](docs/demo.mp4) (MP4, 2.3 MB).
+The demo is made from real output of the engine ([how](scripts/make_demo.py)). There is also a sharper
+video to [download](https://github.com/anishtsudo/SentinelML/raw/main/docs/demo.mp4) (MP4, 2.3 MB).
 
 ## Reference machine
 
